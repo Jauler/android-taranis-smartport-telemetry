@@ -115,6 +115,7 @@ class FlightOperation(
                 environment.zones = sample.zones
                 environment.zonesFetchedAtMs = sample.fetchedAtMs
             }
+            is Sample.Atz -> environment.atz = sample.zones
             is Sample.Track, is Sample.Heartbeat -> {}
         }
     }

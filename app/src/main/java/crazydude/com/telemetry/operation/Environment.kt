@@ -18,8 +18,10 @@ class Environment {
     var zones: List<Zone> = emptyList()
     /** When [zones] were downloaded; null: no zones. */
     var zonesFetchedAtMs: Long? = null
+    /** The aerodrome traffic zones with their safety distance; empty: switched off. */
+    var atz: List<Zone> = emptyList()
 
-    fun snapshot() = EnvironmentSnapshot(pilot, traffic, flightPlans, zones, zonesFetchedAtMs)
+    fun snapshot() = EnvironmentSnapshot(pilot, traffic, flightPlans, zones, zonesFetchedAtMs, atz)
 }
 
 class EnvironmentSnapshot(
@@ -27,5 +29,6 @@ class EnvironmentSnapshot(
     val traffic: List<Aircraft>,
     val flightPlans: List<FlightPlanManager.FlightPlan>,
     val zones: List<Zone>,
-    val zonesFetchedAtMs: Long?
+    val zonesFetchedAtMs: Long?,
+    val atz: List<Zone>
 )

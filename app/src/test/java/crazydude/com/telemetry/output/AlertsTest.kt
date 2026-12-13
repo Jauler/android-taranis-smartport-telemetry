@@ -37,8 +37,17 @@ class AlertsTest {
         assertEquals("AUTHORISATION ZONE: URVI01, SFC - 120m AGL", Alerts.shortZoneWarning(ctr))
         val raised = ctr.copy(name = "Kauno HE", restriction = crazydude.com.telemetry.operation.Zone.Restriction.PROHIBITED,
             lower = "51 M AGL", lowerMeters = 51, upper = "98 FT AGL", upperMeters = 30)
-        assertEquals("Prohibited zone, Kauno HE, from 51 meters above ground to 30 meters above ground", Alerts.spokenZoneWarning(raised))
-        assertEquals("PROHIBITED ZONE: Kauno HE, 51m AGL - 30m AGL", Alerts.shortZoneWarning(raised))
+        // heights as published: in feet when given in feet
+        assertEquals("Prohibited zone, Kauno HE, from 51 meters above ground to 98 feet above ground", Alerts.spokenZoneWarning(raised))
+        assertEquals("PROHIBITED ZONE: Kauno HE, 51m AGL - 98ft AGL", Alerts.shortZoneWarning(raised))
+    }
+
+    @Test
+    fun atzWarningsGiveTheSafetyDistanceAndTheUpperLimitInFeet() {
+        Locale.setDefault(Locale.US)
+        val alytus = crazydude.com.telemetry.manager.AtzList.zones(10).single { it.id == "EYAL" }
+        assertEquals("Aerodrome zone, Alytus, within 10 kilometers, from surface to 2500 feet above sea level", Alerts.spokenZoneWarning(alytus))
+        assertEquals("ATZ 10 km: Alytus (EYAL), SFC - 2500ft AMSL", Alerts.shortZoneWarning(alytus))
     }
 }
 

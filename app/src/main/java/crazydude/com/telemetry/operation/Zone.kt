@@ -4,7 +4,7 @@ import crazydude.com.telemetry.maps.Position
 
 /**
  * A UAS geographical zone (a drone no-fly or restricted zone), as the Lithuanian UTM
- * (utm.ans.lt) publishes it.
+ * (utm.ans.lt) publishes it, or an aerodrome traffic zone with its safety distance ([AtzList]).
  */
 data class Zone(
     val id: String,
@@ -24,16 +24,21 @@ data class Zone(
     /** ARGB colours the UTM map uses; null: none given. */
     val fillColor: Int?,
     val strokeColor: Int?,
-    val message: String
+    val message: String,
+    /** An ATZ: its centre and the radius of the circle drawn and warned of around it. */
+    val centre: Position? = null,
+    val radiusKm: Int? = null
 ) {
     enum class Restriction(val warns: Boolean, val severity: Int) {
         PROHIBITED(true, 2),
         REQ_AUTHORISATION(true, 1),
         CONDITIONAL(true, 1),
+        /** Aerodrome traffic zone: not from the UTM, never parsed from it. */
+        ATZ(true, 1),
         NO_RESTRICTION(false, 0);
 
         companion object {
-            fun parse(text: String): Restriction = values().firstOrNull { it.name == text } ?: CONDITIONAL
+            fun parse(text: String): Restriction = values().firstOrNull { it.name == text && it != ATZ } ?: CONDITIONAL
         }
     }
 

@@ -302,6 +302,22 @@
                 android:key="utm_zones_tts"
                 android:dependency="utm_zones_enabled"/>
 
+        <SwitchPreference
+                android:title="Show aerodrome traffic zones (ATZ)"
+                android:summary="Show the ATZs of Lithuania (AIP, 29 OCT 2026) as circles of the safety distance around their centres, and warn when the drone is in one"
+                android:defaultValue="true"
+                android:key="utm_atz_enabled"
+                android:dependency="utm_zones_enabled"/>
+
+        <ListPreference
+                android:title="ATZ safety distance"
+                android:summary="Radius of the circle around each ATZ centre (the ATZ itself is 3 NM, 5.6 km)\n%s"
+                android:entries="@array/AtzDistanceEntries"
+                android:entryValues="@array/AtzDistanceValues"
+                android:defaultValue="10"
+                android:key="utm_atz_distance_km"
+                android:dependency="utm_atz_enabled"/>
+
     </PreferenceCategory>
 
     <PreferenceCategory android:title="FlightRadar24 Nearby Aircraft">

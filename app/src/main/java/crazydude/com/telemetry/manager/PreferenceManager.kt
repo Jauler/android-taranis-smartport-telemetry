@@ -266,6 +266,15 @@ class PreferenceManager(context: Context) {
         return sharedPreferences.getBoolean("utm_zones_tts", true)
     }
 
+    /** ATZs are shown only with the drone zones. */
+    fun isAtzEnabled(): Boolean {
+        return isUtmZonesEnabled() && sharedPreferences.getBoolean("utm_atz_enabled", true)
+    }
+
+    fun getAtzDistanceKm(): Int {
+        return sharedPreferences.getString("utm_atz_distance_km", "10")?.toIntOrNull() ?: 10
+    }
+
     fun isFr24Enabled(): Boolean {
         return sharedPreferences.getBoolean("fr24_enabled", false)
     }
