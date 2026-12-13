@@ -9,7 +9,8 @@ import crazydude.com.telemetry.operation.Sensor
 import crazydude.com.telemetry.operation.Zone
 
 /**
- * Warns while the drone is in a zone where flying is prohibited or needs an authorisation: at
+ * Warns while the drone is in a zone where flying is prohibited or needs an authorisation, or
+ * within the safety distance of an aerodrome traffic zone (when they are shown): at
  * once on entering one, then again every [repeatMs] as long as it stays in one, naming the strictest zone it is in at the time. Moving on into a stricter zone is
  * warned of at once; into another zone of the same kind is not: the control zones around the
  * airports are cut into many sectors side by side. The drone's height is not compared with the
@@ -27,20 +28,20 @@ class ZoneMonitor(private val repeatMs: Long = REPEAT_MS) : FlightOperation.Moni
 
     private var checkedPosition: Position? = null
     private var checkedZones: List<Zone>? = null
+    private var checkedAtz: List<Zone>? = null
     private var checkedAtMs = Long.MIN_VALUE
     private var inside: Zone? = null
 
     override fun check(pass: FlightOperation.Pass) {
         when (pass.sample) {
-            is Sample.Telemetry, is Sample.Heartbeat, is Sample.Zones -> {}
+            is Sample.Telemetry, is Sample.Heartbeat, is Sample.Zones, is Sample.Atz -> {}
             else -> return
         }
         val flight = pass.flight ?: return
         if (flight.kind != Flight.Kind.LIVE) return
         val position = flight.values.position ?: return
         if (!flight.values.gpsFix || Sensor.GPS in flight.stale) return
-        val zones = pass.environment.zones
-        val zone = strictestAt(position, zones, pass.nowMs) ?: return
+        val zone = strictestAt(position, pass.environment.zones, pass.environment.atz, pass.nowMs) ?: return
         val now = pass.nowMs
         val stricter = zone.restriction.severity > (warnedZone?.restriction?.severity ?: 0)
         if (stricter || warnedAtMs == Long.MIN_VALUE || now - warnedAtMs >= repeatMs) {
@@ -52,12 +53,13 @@ class ZoneMonitor(private val repeatMs: Long = REPEAT_MS) : FlightOperation.Moni
 
     /** The zone found for the same position and zones is reused, re-checked at least once a minute
      * (a temporary zone starts or ends). */
-    private fun strictestAt(position: Position, zones: List<Zone>, nowMs: Long): Zone? {
-        if (position == checkedPosition && zones === checkedZones && nowMs - checkedAtMs < 60_000) return inside
+    private fun strictestAt(position: Position, zones: List<Zone>, atz: List<Zone>, nowMs: Long): Zone? {
+        if (position == checkedPosition && zones === checkedZones && atz === checkedAtz && nowMs - checkedAtMs < 60_000) return inside
         checkedPosition = position.copy()
         checkedZones = zones
+        checkedAtz = atz
         checkedAtMs = nowMs
-        inside = strictest(zones, position, nowMs)
+        inside = strictest(zones + atz, position, nowMs)
         return inside
     }
 
@@ -66,6 +68,7 @@ class ZoneMonitor(private val repeatMs: Long = REPEAT_MS) : FlightOperation.Moni
         warnedAtMs = Long.MIN_VALUE
         checkedPosition = null
         checkedZones = null
+        checkedAtz = null
         inside = null
     }
 

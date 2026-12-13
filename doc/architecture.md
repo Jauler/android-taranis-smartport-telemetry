@@ -53,6 +53,7 @@ Ingestion hands the FlightOperation **typed samples, never raw bytes** (`Sample`
 | `Link(status)`, `Protocol(name)` | the link: connected, failed, lost, or disconnected by the user |
 | `Traffic(aircraft)` | `Fr24Source`, every poll interval, from app start |
 | `Zones(zones, fetchedAt)` | `ZoneSource`: the stored copy at once, then a download from utm.ans.lt at start-up (retried with backoff) |
+| `Atz(zones)` | `DataService`: the aerodrome traffic zones (`AtzList`) as circles of the safety distance, when shown |
 | `PilotPosition(position)` | `PilotLocationSource` (the phone's GPS) |
 | `FlightPlans(plans)` | `DataService.reloadFlightPlans()` |
 | `Terrain(state)` | the terrain calculation's worker, sending its result back |
@@ -96,7 +97,7 @@ flowchart LR
 | --- | --- |
 | `LinkMonitor` | connection events; after a lost link, `Command.Reconnect` 5 s later and after each failure, until 21 s |
 | `AircraftMonitor` | `Event.TrafficWarning` for the closest aircraft in range, on each traffic update, live flights only |
-| `ZoneMonitor` | `Event.ZoneWarning` for the strictest drone zone the drone is in: on entering it (or a stricter one), then every 20 s while in one, live flights with a fresh GPS position only |
+| `ZoneMonitor` | `Event.ZoneWarning` for the strictest drone zone (or ATZ circle) the drone is in: on entering it (or a stricter one), then every 20 s while in one, live flights with a fresh GPS position only |
 
 Rules for adding one:
 
@@ -129,6 +130,11 @@ download is stored only once it parses, so a bad one never replaces a good copy.
 what the site's own map loads, not a documented API; Cloudflare answers non-browser user agents
 with a challenge page, so the client sends a browser's. The zone around the whole world
 ("Outside Lithuania") is left out.
+
+The aerodrome traffic zones of Lithuania (AIP ENR 2.2, valid from 29 OCT 2026) are built into
+the app (`AtzList`): shown, and warned of like the drone zones, as circles of a safety distance
+(5, 10, 15 or 20 km, 10 by default) around their centres, when "Show aerodrome traffic zones" is
+on (it needs the drone zones on). A new AIP means updating the list by hand.
 
 The map draws the zones as tiles (`AreaTileProvider`, background threads, memory only): as
 osmdroid polygons, the 330 zones with 42,000 points took 200-300 ms a frame to pan on an old

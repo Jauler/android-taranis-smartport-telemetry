@@ -29,6 +29,7 @@ import crazydude.com.telemetry.ingestion.SampleAssembler
 import crazydude.com.telemetry.ingestion.ZoneSource
 import crazydude.com.telemetry.ingestion.ZoneStore
 import crazydude.com.telemetry.logger.RcFrameThrottle
+import crazydude.com.telemetry.manager.AtzList
 import crazydude.com.telemetry.manager.FlightPlanManager
 import crazydude.com.telemetry.manager.PreferenceManager
 import crazydude.com.telemetry.manager.TerrainMonitor
@@ -148,6 +149,7 @@ class DataService : Service() {
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "fr24_enabled") applyFr24Setting()
         if (key == "utm_zones_enabled") applyZonesSetting()
+        if (key == "utm_zones_enabled" || key == "utm_atz_enabled" || key == "utm_atz_distance_km") applyAtzSetting()
     }
 
     override fun onCreate() {
@@ -172,6 +174,7 @@ class DataService : Service() {
         applyFr24Setting()
         zones = ZoneSource(ZoneStore(File(filesDir, "utm")), { operation.submit(it) })
         applyZonesSetting()
+        applyAtzSetting()
         listenForNetwork()
         preferenceManager.registerListener(settingsListener)
         reloadFlightPlans()
@@ -234,6 +237,16 @@ class DataService : Service() {
         if (preferenceManager.isUtmZonesEnabled()) zones.start() else zones.stop()
     }
 
+    private var atzShownKm: Int? = null
+
+    /** The ATZ circles, again only when switched on or off or their radius changed. */
+    private fun applyAtzSetting() {
+        val km = if (preferenceManager.isAtzEnabled()) preferenceManager.getAtzDistanceKm() else null
+        if (km == atzShownKm) return
+        atzShownKm = km
+        operation.submit(Sample.Atz(if (km != null) AtzList.zones(km) else emptyList()))
+    }
+
     /** A zone download that failed is tried again as soon as a network comes up. */
     private fun listenForNetwork() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -255,6 +268,7 @@ class DataService : Service() {
     fun reloadSettings() {
         applyFr24Setting()
         applyZonesSetting()
+        applyAtzSetting()
         reloadFlightPlans()
         pilot.start()  // the location permission may have been granted since
     }

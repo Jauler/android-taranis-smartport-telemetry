@@ -60,26 +60,51 @@ class Alerts(context: Context, private val preferenceManager: PreferenceManager)
             "TRAFFIC: ${w.aircraft.displayName} ${"%.1f".format(w.distanceMeters / 1000.0)}km " +
                     "${direction(w.bearingDeg, CARDINAL)}, alt ${w.aircraft.altMeters}m"
 
-        fun spokenZoneWarning(zone: Zone): String =
-            "${if (zone.restriction == Zone.Restriction.PROHIBITED) "Prohibited zone" else "Authorisation zone"}, " +
-                    "${spokenName(zone.name)}, from ${spokenHeight(zone.lower, zone.lowerMeters)} " +
+        fun spokenZoneWarning(zone: Zone): String {
+            val kind = when (zone.restriction) {
+                Zone.Restriction.PROHIBITED -> "Prohibited zone"
+                Zone.Restriction.ATZ -> "Aerodrome zone"
+                else -> "Authorisation zone"
+            }
+            val within = zone.radiusKm?.let { ", within $it kilometers" } ?: ""
+            return "$kind, ${spokenName(zone.name)}$within, from ${spokenHeight(zone.lower, zone.lowerMeters)} " +
                     "to ${spokenHeight(zone.upper, zone.upperMeters)}"
+        }
 
-        fun shortZoneWarning(zone: Zone): String =
-            "${if (zone.restriction == Zone.Restriction.PROHIBITED) "PROHIBITED ZONE" else "AUTHORISATION ZONE"}: " +
-                    "${zone.name}, ${shortHeight(zone.lower, zone.lowerMeters)} - ${shortHeight(zone.upper, zone.upperMeters)}"
+        fun shortZoneWarning(zone: Zone): String {
+            val kind = when (zone.restriction) {
+                Zone.Restriction.PROHIBITED -> "PROHIBITED ZONE"
+                Zone.Restriction.ATZ -> "ATZ ${zone.radiusKm ?: "?"} km"
+                else -> "AUTHORISATION ZONE"
+            }
+            val name = if (zone.restriction == Zone.Restriction.ATZ) "${zone.name} (${zone.id})" else zone.name
+            return "$kind: $name, ${shortHeight(zone.lower, zone.lowerMeters)} - ${shortHeight(zone.upper, zone.upperMeters)}"
+        }
 
-        /** "SFC" or 0 m: the surface; otherwise metres with the reference ("120 M AGL"). */
+        /** "120 M AGL", "98 FT AGL", "2500 FT MSL": the number and its unit as published. */
+        private val HEIGHT = Regex("(\\d+)\\s*(FT|M)\\b")
+
+        /** "SFC" or 0 m: the surface; otherwise the height in the unit published, with its reference. */
         private fun spokenHeight(text: String, meters: Int?): String {
             if (isSurface(text, meters)) return "surface"
-            val value = meters?.toString() ?: return text
-            return "$value meters${reference(text)?.let { " $it" } ?: ""}"
+            val match = HEIGHT.find(text.toUpperCase(java.util.Locale.US))
+            val value = when {
+                match != null -> "${match.groupValues[1]} ${if (match.groupValues[2] == "FT") "feet" else "meters"}"
+                meters != null -> "$meters meters"
+                else -> return text
+            }
+            return "$value${reference(text)?.let { " $it" } ?: ""}"
         }
 
         private fun shortHeight(text: String, meters: Int?): String {
             if (isSurface(text, meters)) return "SFC"
-            val value = meters?.toString() ?: return text
-            return "${value}m${shortReference(text)?.let { " $it" } ?: ""}"
+            val match = HEIGHT.find(text.toUpperCase(java.util.Locale.US))
+            val value = when {
+                match != null -> "${match.groupValues[1]}${if (match.groupValues[2] == "FT") "ft" else "m"}"
+                meters != null -> "${meters}m"
+                else -> return text
+            }
+            return "$value${shortReference(text)?.let { " $it" } ?: ""}"
         }
 
         private fun isSurface(text: String, meters: Int?): Boolean {

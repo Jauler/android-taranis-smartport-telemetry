@@ -158,6 +158,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private var trafficShown: List<Aircraft>? = null
     // the zones drawn last (the list, and which of them were active), to redraw only on a change
     private var zonesShown: List<Zone>? = null
+    private var atzShown: List<Zone>? = null
     private var zonesShownActive: Set<String> = emptySet()
     private var zonesCheckedAtMs = 0L
     private var zonesFetchedAtMs: Long? = null
@@ -600,6 +601,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         airplaneMarkers.clear()
         trafficShown = null
         zonesShown = null
+        atzShown = null
 
         if (mapType == OsmMapWrapper.MAP_TYPE_DEFAULT) {
             initOSMMap(TileSourceFactory.DEFAULT_TILE_SOURCE)
@@ -1747,7 +1749,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
 
         renderAircraft(flight)
         renderTerrain(flight?.terrain ?: TerrainMonitor.EMPTY_STATE)
-        renderZones(environment?.zones ?: emptyList(), environment?.zonesFetchedAtMs)
+        renderZones(environment?.zones ?: emptyList(), environment?.atz ?: emptyList(), environment?.zonesFetchedAtMs)
         renderTraffic(environment?.traffic ?: emptyList())
         renderReplay()
     }
@@ -2631,19 +2633,21 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
      * The zones in force, drawn as tiles over the map. Redrawn only when a new list comes or,
      * checked once a minute, a temporary zone starts or ends.
      */
-    private fun renderZones(zones: List<Zone>, fetchedAtMs: Long?) {
+    private fun renderZones(zones: List<Zone>, atz: List<Zone>, fetchedAtMs: Long?) {
         val now = System.currentTimeMillis()
         zonesFetchedAtMs = fetchedAtMs
-        if (zones === zonesShown && now - zonesCheckedAtMs < 60_000) return
+        val same = zones === zonesShown && atz === atzShown
+        if (same && now - zonesCheckedAtMs < 60_000) return
         zonesCheckedAtMs = now
         val active = zones.filter { it.activeAt(now) }
         val activeIds = active.mapTo(HashSet()) { it.id }
-        if (zones === zonesShown && activeIds == zonesShownActive) return
+        if (same && activeIds == zonesShownActive) return
         val map = map ?: return
         zonesShown = zones
+        atzShown = atz
         zonesShownActive = activeIds
-        // the least strict first, so that the strictest are drawn on top
-        map.setAreas(active.sortedBy { it.restriction.severity }.map { zone ->
+        // the ATZ circles under the zones, then the least strict first, so that the strictest are on top
+        map.setAreas((atz + active.sortedBy { it.restriction.severity }).map { zone ->
             MapArea(zone.polygons, zone.strokeColor ?: defaultZoneStroke(zone.restriction), zone.fillColor ?: defaultZoneFill(zone.restriction))
         })
     }
@@ -2651,20 +2655,24 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     /** A tap on the map: what the zones there are. */
     private fun showZonesAt(position: Position) {
         val now = System.currentTimeMillis()
-        val here = (zonesShown ?: return)
+        val here = ((zonesShown ?: emptyList()) + (atzShown ?: emptyList()))
             .filter { it.activeAt(now) && it.contains(position.lat, position.lon) }
             .sortedByDescending { it.restriction.severity }
         if (here.isEmpty()) return
         val text = buildString {
             for (zone in here) {
                 if (isNotEmpty()) append("\n\n")
-                append("${zone.name}: ${zoneRestrictionText(zone.restriction)}")
+                if (zone.restriction == Zone.Restriction.ATZ) {
+                    append("${zone.name} (${zone.id}): within ${zone.radiusKm} km of the ATZ centre")
+                } else {
+                    append("${zone.name}: ${zoneRestrictionText(zone.restriction)}")
+                }
                 append("\n${zone.lower.ifEmpty { "?" }} - ${zone.upper.ifEmpty { "?" }}")
                 if (zone.reason.isNotEmpty()) append(", ${zone.reason}")
                 zone.validToMs?.let { append("\nUntil ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))}") }
                 if (zone.message.isNotEmpty()) append("\n${zone.message}")
             }
-            zonesFetchedAtMs?.let {
+            if (here.any { it.restriction != Zone.Restriction.ATZ }) zonesFetchedAtMs?.let {
                 val ago = if (now - it < DateUtils.MINUTE_IN_MILLIS) "just now"
                     else DateUtils.getRelativeTimeSpanString(it, now, DateUtils.MINUTE_IN_MILLIS)
                 append("\n\nDownloaded $ago from utm.ans.lt")
@@ -2682,18 +2690,21 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         Zone.Restriction.REQ_AUTHORISATION -> "Authorisation required"
         Zone.Restriction.CONDITIONAL -> "Conditional"
         Zone.Restriction.NO_RESTRICTION -> "No restriction"
+        Zone.Restriction.ATZ -> "Aerodrome traffic zone"
     }
 
     // the UTM map's own colours, for zones that do not give theirs
     private fun defaultZoneStroke(r: Zone.Restriction) = when (r) {
         Zone.Restriction.PROHIBITED -> 0xDDFF0000.toInt()
         Zone.Restriction.NO_RESTRICTION -> 0xDDBCBC56.toInt()
+        Zone.Restriction.ATZ -> 0xDD9C27B0.toInt()
         else -> 0xDD002CFF.toInt()
     }
 
     private fun defaultZoneFill(r: Zone.Restriction) = when (r) {
         Zone.Restriction.PROHIBITED -> 0x44FF0000
         Zone.Restriction.NO_RESTRICTION -> 0x00000000
+        Zone.Restriction.ATZ -> 0x229C27B0
         else -> 0x55FCE300
     }
 

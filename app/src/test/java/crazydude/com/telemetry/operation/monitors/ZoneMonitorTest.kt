@@ -111,6 +111,21 @@ class ZoneMonitorTest {
     }
 
     @Test
+    fun warnsWithinTheSafetyDistanceOfAnAtzOnlyWhenTheyAreShown() {
+        val pociunai = crazydude.com.telemetry.manager.AtzList.zones(10).single { it.id == "EYPR" }
+        val nearby = Position(pociunai.centre!!.lat + 0.05, pociunai.centre!!.lon)  // about 5.6 km north
+        val op = operation(Flight.Kind.LIVE)
+        op.at(nearby)
+        assertTrue(warnings.isEmpty())
+        op.submit(Sample.Atz(listOf(pociunai)))
+        assertEquals(listOf("EYPR"), warnings.map { it.id })
+        // switched off: no more warnings
+        op.submit(Sample.Atz(emptyList()))
+        repeat(25) { op.after(1000); op.at(nearby) }
+        assertEquals(1, warnings.size)
+    }
+
+    @Test
     fun ignoresZonesWithoutRestrictionAndTemporaryZonesNotInForce() {
         val op = operation(
             Flight.Kind.LIVE,

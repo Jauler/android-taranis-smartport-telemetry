@@ -32,6 +32,9 @@ sealed class Sample {
     /** The drone zones (utm.ans.lt) and when they were downloaded; none: switched off or never got. */
     data class Zones(val zones: List<Zone>, val fetchedAtMs: Long?) : Sample()
 
+    /** The aerodrome traffic zones, as circles of the safety distance; none: switched off. */
+    data class Atz(val zones: List<Zone>) : Sample()
+
     /** Where the pilot (the phone) is; null: not known. */
     data class PilotPosition(val position: Position?) : Sample()
 

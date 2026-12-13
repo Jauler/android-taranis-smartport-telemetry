@@ -148,6 +148,18 @@
         <item>100000</item>
     </string-array>
 
+    <string-array name="AtzDistanceEntries">
+        <item>5 km</item>
+        <item>10 km</item>
+        <item>15 km</item>
+        <item>20 km</item>
+    </string-array>
+    <string-array name="AtzDistanceValues">
+        <item>5</item>
+        <item>10</item>
+        <item>15</item>
+        <item>20</item>
+    </string-array>
     <string-array name="Fr24PollEntries">
         <item>5 seconds</item>
         <item>10 seconds</item>
