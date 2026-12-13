@@ -7,10 +7,12 @@ import android.speech.tts.TextToSpeech
 import crazydude.com.telemetry.R
 import crazydude.com.telemetry.manager.PreferenceManager
 import crazydude.com.telemetry.operation.Event
+import crazydude.com.telemetry.operation.Zone
 
 /**
  * Says and sounds what the flight operation raises, with or without a screen: connection sounds
- * (if voice messages are on in the settings) and spoken traffic warnings.
+ * (if voice messages are on in the settings), spoken traffic warnings and spoken zone warnings
+ * (if on in the settings).
  */
 class Alerts(context: Context, private val preferenceManager: PreferenceManager) {
 
@@ -33,6 +35,9 @@ class Alerts(context: Context, private val preferenceManager: PreferenceManager)
             is Event.TrafficWarning -> if (ttsReady) {
                 tts.speak(spokenWarning(event), TextToSpeech.QUEUE_ADD, null, "fr24_warning_${event.aircraft.flightId}")
             }
+            is Event.ZoneWarning -> if (ttsReady && preferenceManager.isUtmZonesTtsEnabled()) {
+                tts.speak(spokenZoneWarning(event.zone), TextToSpeech.QUEUE_ADD, null, "zone_warning_${event.zone.id}")
+            }
             is Event.ProtocolDetected -> {}
         }
     }
@@ -54,6 +59,53 @@ class Alerts(context: Context, private val preferenceManager: PreferenceManager)
         fun shortWarning(w: Event.TrafficWarning): String =
             "TRAFFIC: ${w.aircraft.displayName} ${"%.1f".format(w.distanceMeters / 1000.0)}km " +
                     "${direction(w.bearingDeg, CARDINAL)}, alt ${w.aircraft.altMeters}m"
+
+        fun spokenZoneWarning(zone: Zone): String =
+            "${if (zone.restriction == Zone.Restriction.PROHIBITED) "Prohibited zone" else "Authorisation zone"}, " +
+                    "${spokenName(zone.name)}, from ${spokenHeight(zone.lower, zone.lowerMeters)} " +
+                    "to ${spokenHeight(zone.upper, zone.upperMeters)}"
+
+        fun shortZoneWarning(zone: Zone): String =
+            "${if (zone.restriction == Zone.Restriction.PROHIBITED) "PROHIBITED ZONE" else "AUTHORISATION ZONE"}: " +
+                    "${zone.name}, ${shortHeight(zone.lower, zone.lowerMeters)} - ${shortHeight(zone.upper, zone.upperMeters)}"
+
+        /** "SFC" or 0 m: the surface; otherwise metres with the reference ("120 M AGL"). */
+        private fun spokenHeight(text: String, meters: Int?): String {
+            if (isSurface(text, meters)) return "surface"
+            val value = meters?.toString() ?: return text
+            return "$value meters${reference(text)?.let { " $it" } ?: ""}"
+        }
+
+        private fun shortHeight(text: String, meters: Int?): String {
+            if (isSurface(text, meters)) return "SFC"
+            val value = meters?.toString() ?: return text
+            return "${value}m${shortReference(text)?.let { " $it" } ?: ""}"
+        }
+
+        private fun isSurface(text: String, meters: Int?): Boolean {
+            val t = text.trim().toUpperCase(java.util.Locale.US)
+            return t == "SFC" || t == "GND" || (t.isEmpty() && meters == 0)
+        }
+
+        private fun reference(text: String): String? = when (shortReference(text)) {
+            "AGL" -> "above ground"
+            "AMSL" -> "above sea level"
+            else -> null
+        }
+
+        private fun shortReference(text: String): String? {
+            val t = text.toUpperCase(java.util.Locale.US)
+            return when {
+                t.contains("AGL") -> "AGL"
+                t.contains("MSL") -> "AMSL"
+                else -> null
+            }
+        }
+
+        /** Codes such as "URVI01" are spelled out, and their digits read one by one. */
+        private fun spokenName(name: String): String =
+            if (name.isNotEmpty() && name.none { it.isLowerCase() } && !name.contains(' ')) name.toCharArray().joinToString(" ")
+            else name
 
         private val CARDINAL = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
         private val SPOKEN = arrayOf("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")

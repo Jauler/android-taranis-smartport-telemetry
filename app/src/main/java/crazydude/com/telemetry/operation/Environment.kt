@@ -14,12 +14,18 @@ class Environment {
     var traffic: List<Aircraft> = emptyList()
     /** The flight plans, as loaded from the configuration. */
     var flightPlans: List<FlightPlanManager.FlightPlan> = emptyList()
+    /** The drone zones (utm.ans.lt), newest copy we have; empty: switched off or none yet. */
+    var zones: List<Zone> = emptyList()
+    /** When [zones] were downloaded; null: no zones. */
+    var zonesFetchedAtMs: Long? = null
 
-    fun snapshot() = EnvironmentSnapshot(pilot, traffic, flightPlans)
+    fun snapshot() = EnvironmentSnapshot(pilot, traffic, flightPlans, zones, zonesFetchedAtMs)
 }
 
 class EnvironmentSnapshot(
     val pilot: Position?,
     val traffic: List<Aircraft>,
-    val flightPlans: List<FlightPlanManager.FlightPlan>
+    val flightPlans: List<FlightPlanManager.FlightPlan>,
+    val zones: List<Zone>,
+    val zonesFetchedAtMs: Long?
 )

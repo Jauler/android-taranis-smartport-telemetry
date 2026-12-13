@@ -9,10 +9,10 @@ notification. So traffic warnings, reconnection and logging go on with the app c
 ```mermaid
 flowchart TB
   subgraph Service["DataService: foreground, from app start"]
-    I["Ingestion<br/>link (USB, Bluetooth, BLE), replay,<br/>FlightRadar24, phone GPS, heartbeat"]
+    I["Ingestion<br/>link (USB, Bluetooth, BLE), replay,<br/>FlightRadar24, drone zones, phone GPS, heartbeat"]
     subgraph O["FlightOperation"]
       F["Flight (data)<br/>connect to manual disconnect,<br/>replay start to close"]
-      E["Environment (data)<br/>pilot position, traffic,<br/>flight plans"]
+      E["Environment (data)<br/>pilot position, traffic,<br/>flight plans, drone zones"]
       P["Processors and monitors<br/>run on every sample, one lock"]
     end
     A["Alerts<br/>speech, sounds"]
@@ -33,7 +33,7 @@ flowchart TB
 
 | Module | Package | Main classes |
 | --- | --- | --- |
-| Ingestion | `ingestion`, `protocol`, `protocol.pollers` | `SampleAssembler`, pollers (`UsbDataPoller`, `BluetoothDataPoller`, `BluetoothLeDataPoller`, debug `FileDataPoller`), `ProtocolDetector`, `CrsfProtocol` and decoders, `ReplaySession` (with `LogPlayer`), `Fr24Source`, `PilotLocationSource` |
+| Ingestion | `ingestion`, `protocol`, `protocol.pollers` | `SampleAssembler`, pollers (`UsbDataPoller`, `BluetoothDataPoller`, `BluetoothLeDataPoller`, debug `FileDataPoller`), `ProtocolDetector`, `CrsfProtocol` and decoders, `ReplaySession` (with `LogPlayer`), `Fr24Source`, `ZoneSource` (with `ZoneParser`, `ZoneStore`), `PilotLocationSource` |
 | FlightOperation | `operation` | `FlightOperation`, `Flight`, `Environment`, `Sample`, `Event`, `Command`; `operation.processors`, `operation.monitors` |
 | Outputs | `output`, `ui` | `Alerts`, `CsvRecorder`; `MapsActivity`, `PrefsFragment` (the View) |
 | Configuration | `manager` | `PreferenceManager`, `FlightPlanManager`, terrain packs (`terrain`) |
@@ -52,6 +52,7 @@ Ingestion hands the FlightOperation **typed samples, never raw bytes** (`Sample`
 | `Track(positions, replace)`, `Restart` | a replay step, or a replay played again from its start |
 | `Link(status)`, `Protocol(name)` | the link: connected, failed, lost, or disconnected by the user |
 | `Traffic(aircraft)` | `Fr24Source`, every poll interval, from app start |
+| `Zones(zones, fetchedAt)` | `ZoneSource`: the stored copy at once, then a download from utm.ans.lt at start-up (retried with backoff) |
 | `PilotPosition(position)` | `PilotLocationSource` (the phone's GPS) |
 | `FlightPlans(plans)` | `DataService.reloadFlightPlans()` |
 | `Terrain(state)` | the terrain calculation's worker, sending its result back |
@@ -66,7 +67,7 @@ longitude.
 
 `FlightOperation` lives as long as the service. It owns:
 
-- the **Environment** (pilot position, traffic, flight plans): plain data, not stored in logs;
+- the **Environment** (pilot position, traffic, flight plans, drone zones): plain data, not stored in logs;
 - at most one **Flight** at a time, live or replay, also plain data. A live flight lasts from
   connecting to a manual disconnect or app kill; a lost link does not end it. A replay flight
   lasts from starting the replay to closing it;
@@ -95,6 +96,7 @@ flowchart LR
 | --- | --- |
 | `LinkMonitor` | connection events; after a lost link, `Command.Reconnect` 5 s later and after each failure, until 21 s |
 | `AircraftMonitor` | `Event.TrafficWarning` for the closest aircraft in range, on each traffic update, live flights only |
+| `ZoneMonitor` | `Event.ZoneWarning` for the strictest drone zone the drone is in: on entering it (or a stricter one), then every 20 s while in one, live flights with a fresh GPS position only |
 
 Rules for adding one:
 
@@ -112,10 +114,25 @@ Rules for adding one:
   them in `render()`. It subscribes to events for toasts and its connected or idle state. It
   sends commands: connect, disconnect, start, seek or close a replay. A screen made again
   (rotation) takes up whatever the service is doing.
-- **Alerts** speaks traffic warnings and plays the connection sounds, from the events, with or
-  without a screen.
+- **Alerts** speaks traffic and zone warnings and plays the connection sounds, from the events,
+  with or without a screen.
 - **Recording**: `CsvRecorder` writes a row every 200 ms from the Flight, in the app's
   long-standing CSV format.
+
+## Drone zones
+
+`ZoneSource` hands over the zones stored on the phone (`files/utm`) as soon as the service starts,
+so they are there without a network, then downloads `https://utm.ans.lt/avm/utm/uas.geojson`
+once (with its ETag: an unchanged copy costs a 304). A failed download is retried after 30 s,
+1, 2, 4... minutes, at most every 30 minutes, and at once when Android reports a network. A
+download is stored only once it parses, so a bad one never replaces a good copy. The endpoint is
+what the site's own map loads, not a documented API; Cloudflare answers non-browser user agents
+with a challenge page, so the client sends a browser's. The zone around the whole world
+("Outside Lithuania") is left out.
+
+The map draws the zones as tiles (`AreaTileProvider`, background threads, memory only): as
+osmdroid polygons, the 330 zones with 42,000 points took 200-300 ms a frame to pan on an old
+tablet, as tiles 44 ms (32 ms without zones). A tap on the map lists the zones there.
 
 ## Configuration
 
@@ -132,6 +149,8 @@ plans and the terrain pack are reloaded when the map screen comes back from the 
 | link reader (one per link) | reading, the raw log, decoding, the samples of the link |
 | terrain worker | ground lookups and line-of-sight profiles |
 | FR24 | fetches at the poll interval |
+| zones | the stored zones, then their download and its retries |
+| areas (2) | the drone zones drawn as map tiles (`AreaTileProvider`) |
 | `csv` | CSV rows |
 | alerts executor | speech and sounds |
 

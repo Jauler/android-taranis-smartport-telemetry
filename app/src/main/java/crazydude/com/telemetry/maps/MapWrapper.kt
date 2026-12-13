@@ -19,6 +19,10 @@ interface MapWrapper {
     /** A short, heavier line which marks a stretch of another line. */
     fun addMarkLine(color: Int, from: Position, to: Position): MapLine
     fun addLabel(text: String, position: Position): MapLabel
+    /** The filled areas (drone zones), drawn over the map, under lines and markers; replaces the last ones. */
+    fun setAreas(areas: List<MapArea>)
+    /** A tap on the map that nothing on it (a marker) took. */
+    fun setOnMapTapListener(listener: (Position) -> Unit)
 
     fun getMapOrientation(): Float
     fun resetMapOrientation()

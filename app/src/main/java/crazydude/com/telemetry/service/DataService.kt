@@ -11,6 +11,10 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDeviceConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.*
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -22,6 +26,8 @@ import crazydude.com.telemetry.ingestion.Fr24Source
 import crazydude.com.telemetry.ingestion.PilotLocationSource
 import crazydude.com.telemetry.ingestion.ReplaySession
 import crazydude.com.telemetry.ingestion.SampleAssembler
+import crazydude.com.telemetry.ingestion.ZoneSource
+import crazydude.com.telemetry.ingestion.ZoneStore
 import crazydude.com.telemetry.logger.RcFrameThrottle
 import crazydude.com.telemetry.manager.FlightPlanManager
 import crazydude.com.telemetry.manager.PreferenceManager
@@ -33,6 +39,7 @@ import crazydude.com.telemetry.operation.LinkStatus
 import crazydude.com.telemetry.operation.Sample
 import crazydude.com.telemetry.operation.monitors.AircraftMonitor
 import crazydude.com.telemetry.operation.monitors.LinkMonitor
+import crazydude.com.telemetry.operation.monitors.ZoneMonitor
 import crazydude.com.telemetry.operation.processors.FreshnessProcessor
 import crazydude.com.telemetry.operation.processors.TerrainProcessor
 import crazydude.com.telemetry.operation.processors.TrackProcessor
@@ -72,6 +79,8 @@ class DataService : Service() {
     private lateinit var alerts: Alerts
     private lateinit var fr24: Fr24Source
     private lateinit var pilot: PilotLocationSource
+    private lateinit var zones: ZoneSource
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val uiExecutor = Executor { mainHandler.post(it) }
@@ -138,6 +147,7 @@ class DataService : Service() {
 
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "fr24_enabled") applyFr24Setting()
+        if (key == "utm_zones_enabled") applyZonesSetting()
     }
 
     override fun onCreate() {
@@ -148,7 +158,8 @@ class DataService : Service() {
             listOf(TrackProcessor(), FreshnessProcessor(), TerrainProcessor(terrainMonitor, uiExecutor)),
             listOf(
                 LinkMonitor { canReconnect() },
-                AircraftMonitor({ preferenceManager.getFr24WarningDistanceM() }, { preferenceManager.getFr24WarningAltCeilingM() })
+                AircraftMonitor({ preferenceManager.getFr24WarningDistanceM() }, { preferenceManager.getFr24WarningAltCeilingM() }),
+                ZoneMonitor()
             )
         )
         alerts = Alerts(this, preferenceManager)
@@ -159,6 +170,9 @@ class DataService : Service() {
         pilot.start()
         fr24 = Fr24Source(preferenceManager, { operation.read { _, environment -> environment.pilot } }, { operation.submit(it) })
         applyFr24Setting()
+        zones = ZoneSource(ZoneStore(File(filesDir, "utm")), { operation.submit(it) })
+        applyZonesSetting()
+        listenForNetwork()
         preferenceManager.registerListener(settingsListener)
         reloadFlightPlans()
 
@@ -216,9 +230,31 @@ class DataService : Service() {
         if (preferenceManager.isFr24Enabled()) fr24.start() else if (fr24.running) fr24.stop()
     }
 
+    private fun applyZonesSetting() {
+        if (preferenceManager.isUtmZonesEnabled()) zones.start() else zones.stop()
+    }
+
+    /** A zone download that failed is tried again as soon as a network comes up. */
+    private fun listenForNetwork() {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                zones.onNetworkAvailable()
+            }
+        }
+        try {
+            val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+            manager.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (e: Exception) {
+            // without it a failed download waits for its next retry
+        }
+    }
+
     /** Settings may have changed (the settings screen was closed). */
     fun reloadSettings() {
         applyFr24Setting()
+        applyZonesSetting()
         reloadFlightPlans()
         pilot.start()  // the location permission may have been granted since
     }
@@ -418,6 +454,11 @@ class DataService : Service() {
         replay?.close()
         fr24.stop()
         pilot.stop()
+        zones.release()
+        networkCallback?.let {
+            (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
+        }
+        networkCallback = null
         terrainMonitor.destroy()
         alerts.release()
         alertsExecutor.shutdown()
