@@ -287,6 +287,23 @@
 
     </PreferenceCategory>
 
+    <PreferenceCategory android:title="Drone Zones (utm.ans.lt)">
+
+        <SwitchPreference
+                android:title="Show drone zones"
+                android:summary="Show Lithuanian no-fly and authorisation zones on the map and warn when the drone is in one. Downloaded at start-up, the last copy is used without a network"
+                android:defaultValue="true"
+                android:key="utm_zones_enabled"/>
+
+        <SwitchPreference
+                android:title="Spoken zone warnings"
+                android:summary="Say the zone and its height limits while the drone is in it"
+                android:defaultValue="true"
+                android:key="utm_zones_tts"
+                android:dependency="utm_zones_enabled"/>
+
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="FlightRadar24 Nearby Aircraft">
 
         <SwitchPreference

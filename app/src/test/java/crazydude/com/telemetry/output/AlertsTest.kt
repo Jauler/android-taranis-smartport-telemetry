@@ -28,4 +28,17 @@ class AlertsTest {
         assertEquals("Traffic, north, 3.2 kilometers, altitude 900 meters", Alerts.spokenWarning(warning(350.0)))
         assertEquals("Traffic, north-west, 3.2 kilometers, altitude 900 meters", Alerts.spokenWarning(warning(330.0)))
     }
+
+    @Test
+    fun zoneWarningsGiveTheZoneAndItsHeights() {
+        Locale.setDefault(Locale.US)
+        val ctr = TestData.zone("URVI01")
+        assertEquals("Authorisation zone, U R V I 0 1, from surface to 120 meters above ground", Alerts.spokenZoneWarning(ctr))
+        assertEquals("AUTHORISATION ZONE: URVI01, SFC - 120m AGL", Alerts.shortZoneWarning(ctr))
+        val raised = ctr.copy(name = "Kauno HE", restriction = crazydude.com.telemetry.operation.Zone.Restriction.PROHIBITED,
+            lower = "51 M AGL", lowerMeters = 51, upper = "98 FT AGL", upperMeters = 30)
+        assertEquals("Prohibited zone, Kauno HE, from 51 meters above ground to 30 meters above ground", Alerts.spokenZoneWarning(raised))
+        assertEquals("PROHIBITED ZONE: Kauno HE, 51m AGL - 30m AGL", Alerts.shortZoneWarning(raised))
+    }
 }
+

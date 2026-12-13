@@ -6,6 +6,11 @@ import android.preference.PreferenceManager
 import crazydude.com.telemetry.maps.MapLabel
 import crazydude.com.telemetry.maps.MapLine
 import crazydude.com.telemetry.maps.MapMarker
+import crazydude.com.telemetry.maps.MapArea
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.util.SimpleInvalidationHandler
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.overlay.MapEventsOverlay
 import crazydude.com.telemetry.maps.MapWrapper
 import crazydude.com.telemetry.maps.Position
 import org.osmdroid.api.IMapController
@@ -33,6 +38,8 @@ class OsmMapWrapper(private val context: Context, private val mapView: MapView, 
     private val compassLocationProvider = CompassLocationProvider(context)
     private val myLocationNewOverlay = MyLocationNewOverlay(compassLocationProvider, mapView)
     private val markers = mutableListOf<OsmMarker>()
+    private val areaTiles = AreaTileProvider()
+    private var mapTapListener: ((Position) -> Unit)? = null
 
     init {
         Configuration.getInstance().load(
@@ -46,13 +53,31 @@ class OsmMapWrapper(private val context: Context, private val mapView: MapView, 
         val tileProviders = mutableListOf<org.osmdroid.tileprovider.MapTileProviderBase>(mapView.tileProvider)
         for (overlayTileSource in overlayTileSources) {
             val overlayProvider = MapTileProviderBasic(context, overlayTileSource)
+            // without it a tile that arrives is shown only at the next redraw for another reason
+            overlayProvider.tileRequestCompleteHandlers.add(SimpleInvalidationHandler(mapView))
             tileProviders.add(overlayProvider)
             val tilesOverlay = TilesOverlay(overlayProvider, context)
             tilesOverlay.loadingBackgroundColor = android.graphics.Color.TRANSPARENT
             tilesOverlay.loadingLineColor = android.graphics.Color.TRANSPARENT
             mapView.overlayManager.add(tilesOverlay)
         }
+        // the drone zones: over the map's tiles, under everything else
+        areaTiles.tileRequestCompleteHandlers.add(SimpleInvalidationHandler(mapView))
+        mapView.overlayManager.add(TilesOverlay(areaTiles, context).apply {
+            loadingBackgroundColor = android.graphics.Color.TRANSPARENT
+            loadingLineColor = android.graphics.Color.TRANSPARENT
+        })
+        tileProviders.add(areaTiles)
         tileProviders.forEach { disableTilePreCache(it) }
+        // first in the list: taps reach it only when no marker or line above took them
+        mapView.overlayManager.add(0, MapEventsOverlay(object : MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
+                val listener = mapTapListener ?: return false
+                listener(Position(p.latitude, p.longitude))
+                return true
+            }
+            override fun longPressHelper(p: GeoPoint) = false
+        }))
         mapView.overlayManager.add(DeadbandRotationGestureOverlay(mapView))
         mapView.overlayManager.add(myLocationNewOverlay)
         val mapController: IMapController = mapView.controller
@@ -124,6 +149,15 @@ class OsmMapWrapper(private val context: Context, private val mapView: MapView, 
 
     override fun addLabel(text: String, position: Position): MapLabel {
         return OsmLabel(text, position, mapView)
+    }
+
+    override fun setAreas(areas: List<MapArea>) {
+        areaTiles.setAreas(areas)
+        mapView.invalidate()
+    }
+
+    override fun setOnMapTapListener(listener: (Position) -> Unit) {
+        mapTapListener = listener
     }
 
     private var onCameraMoveListener: (() -> Unit)? = null

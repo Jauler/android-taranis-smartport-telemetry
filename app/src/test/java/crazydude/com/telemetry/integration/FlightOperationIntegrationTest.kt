@@ -12,6 +12,8 @@ import crazydude.com.telemetry.operation.Sample
 import crazydude.com.telemetry.operation.TestData
 import crazydude.com.telemetry.operation.monitors.AircraftMonitor
 import crazydude.com.telemetry.operation.monitors.LinkMonitor
+import crazydude.com.telemetry.operation.monitors.ZoneMonitor
+import crazydude.com.telemetry.ingestion.ZoneParser
 import crazydude.com.telemetry.operation.processors.FreshnessProcessor
 import crazydude.com.telemetry.operation.processors.TrackProcessor
 import crazydude.com.telemetry.output.CsvRecorder
@@ -36,7 +38,7 @@ class FlightOperationIntegrationTest {
     private val commands = ArrayList<Command>()
     private val operation = FlightOperation(
         listOf(TrackProcessor(), FreshnessProcessor()),
-        listOf(LinkMonitor { true }, AircraftMonitor({ 5000 }, { 1500 }))
+        listOf(LinkMonitor { true }, AircraftMonitor({ 5000 }, { 1500 }), ZoneMonitor())
     ) { now }.also {
         it.subscribeEvents(Executor { r -> r.run() }) { e -> events.add(e) }
         it.subscribeCommands(Executor { r -> r.run() }) { c -> commands.add(c) }
@@ -63,6 +65,23 @@ class FlightOperationIntegrationTest {
     // CRSF decodes a frame only once 20 bytes are waiting: a link-statistics frame after each
     // frame of interest makes sure it is out, as the steady stream of a real link does
     private val pad = CrsfFrames.linkStats(-60, 100)
+
+    @Test
+    fun aFlightIntoADroneZoneIsWarnedOfOnEntryThenEveryTwentySeconds() {
+        // the real zones: (54.70, 25.35) is outside the Vilnius control zone URVI01, (54.60, 25.20) in it
+        val zones = ZoneParser.parse(javaClass.getResource("/utm/uas_sample.geojson")!!.readText())
+        operation.submit(Sample.Zones(zones, 0))
+        operation.openFlight(Flight.Kind.LIVE)
+        receive(CrsfFrames.gps(54.70, 25.35, altitudeM = 60, satellites = 12), pad, pad)
+        assertTrue(events.none { it is Event.ZoneWarning })
+        for (second in 0 until 45) {
+            now += 1000
+            receive(CrsfFrames.gps(54.60, 25.20, altitudeM = 60, satellites = 12), pad, pad)
+            operation.submit(Sample.Heartbeat(now))
+        }
+        val warnings = events.filterIsInstance<Event.ZoneWarning>()
+        assertEquals(listOf("URVI01", "URVI01", "URVI01"), warnings.map { it.zone.id })
+    }
 
     @Test
     fun decodedFramesBecomeTheFlight() {

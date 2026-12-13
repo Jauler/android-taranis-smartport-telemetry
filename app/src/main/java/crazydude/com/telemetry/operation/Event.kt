@@ -13,6 +13,8 @@ sealed class Event {
     object Disconnected : Event()
     /** An aircraft is close to the drone. */
     data class TrafficWarning(val aircraft: Aircraft, val distanceMeters: Double, val bearingDeg: Double) : Event()
+    /** The drone is in a zone where flying is prohibited or needs an authorisation (the strictest one). */
+    data class ZoneWarning(val zone: Zone) : Event()
 }
 
 /** What a monitor asks Ingestion to do. */

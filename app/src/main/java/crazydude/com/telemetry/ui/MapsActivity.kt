@@ -8,6 +8,7 @@ import crazydude.com.telemetry.operation.FlightSnapshot
 import crazydude.com.telemetry.operation.FlightValues
 import crazydude.com.telemetry.operation.LinkStatus
 import crazydude.com.telemetry.operation.Sensor
+import crazydude.com.telemetry.operation.Zone
 import crazydude.com.telemetry.output.Alerts
 import java.util.concurrent.Executor
 import android.app.Activity
@@ -34,6 +35,8 @@ import android.speech.tts.TextToSpeech
 import android.net.Uri
 import android.os.*
 import android.text.Html
+import android.text.format.DateUtils
+import java.text.DateFormat
 import android.text.InputFilter
 import android.text.InputType
 import android.text.SpannableString
@@ -61,6 +64,7 @@ import crazydude.com.telemetry.manager.TerrainMonitor
 import crazydude.com.telemetry.maps.MapLabel
 import crazydude.com.telemetry.maps.MapLine
 import crazydude.com.telemetry.maps.MapMarker
+import crazydude.com.telemetry.maps.MapArea
 import crazydude.com.telemetry.maps.MapWrapper
 import crazydude.com.telemetry.maps.Position
 import crazydude.com.telemetry.maps.osm.OsmMapWrapper
@@ -152,6 +156,11 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private val airplaneMarkers = mutableMapOf<Int, MapMarker>()
     // the traffic drawn last, to redraw only when a new list comes
     private var trafficShown: List<Aircraft>? = null
+    // the zones drawn last (the list, and which of them were active), to redraw only on a change
+    private var zonesShown: List<Zone>? = null
+    private var zonesShownActive: Set<String> = emptySet()
+    private var zonesCheckedAtMs = 0L
+    private var zonesFetchedAtMs: Long? = null
     private var headingPolyline: MapLine? = null
     private var flightPlanLines: MutableList<MapLine> = mutableListOf()
     private var flightPlanLabels: MutableList<MapLabel> = mutableListOf()
@@ -262,6 +271,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private var events: AutoCloseable? = null
     // debug builds: a replay to start once the data service is bound
     private var pendingReplayFile: String? = null
+    private var pendingCamera: String? = null
     private var seekBarDragging = false
 
     private var fullscreenWindow = false
@@ -322,6 +332,8 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         if (BuildConfig.DEBUG && savedInstanceState == null) {
             // debug builds: adb shell am start -n <package>/crazydude.com.telemetry.ui.MapsActivity --es debug_replay "<name>.tlm"
             pendingReplayFile = intent?.getStringExtra("debug_replay")
+            // --es debug_camera "<lat>,<lon>,<zoom>": the map starts there (to compare builds on one view)
+            pendingCamera = intent?.getStringExtra("debug_camera")
         }
         fullscreenWindow = preferenceManager.isFullscreenWindow()
 
@@ -586,6 +598,8 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         marker = null;
         airplaneMarkers.values.forEach { it.remove() }
         airplaneMarkers.clear()
+        trafficShown = null
+        zonesShown = null
 
         if (mapType == OsmMapWrapper.MAP_TYPE_DEFAULT) {
             initOSMMap(TileSourceFactory.DEFAULT_TILE_SOURCE)
@@ -609,6 +623,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         osmMap.setOnOrientationChangedListener { orientation ->
             updateCompassHeading(orientation)
         }
+        map?.setOnMapTapListener { showZonesAt(it) }
         polyLine = map?.addPolyline(preferenceManager.getRouteColor())
         // the next render draws the flight's whole track on it
         renderedTrackResets = -1
@@ -617,6 +632,11 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         showMyLocation()
         // the home line and its marks went with the old map
         updateHomeLine()
+        pendingCamera?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 3 }?.let { (lat, lon, zoom) ->
+            pendingCamera = null
+            followMode = false
+            map?.moveCamera(Position(lat, lon), zoom.toFloat())
+        }
     }
 
     private fun updateCompassHeading(orientation: Float) {
@@ -1727,6 +1747,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
 
         renderAircraft(flight)
         renderTerrain(flight?.terrain ?: TerrainMonitor.EMPTY_STATE)
+        renderZones(environment?.zones ?: emptyList(), environment?.zonesFetchedAtMs)
         renderTraffic(environment?.traffic ?: emptyList())
         renderReplay()
     }
@@ -1799,6 +1820,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
             }
             is Event.ProtocolDetected -> Toast.makeText(this, "Protocol: ${event.name}", Toast.LENGTH_SHORT).show()
             is Event.TrafficWarning -> Toast.makeText(this, Alerts.shortWarning(event), Toast.LENGTH_LONG).show()
+            is Event.ZoneWarning -> Toast.makeText(this, Alerts.shortZoneWarning(event.zone), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -2601,6 +2623,78 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
             return false;
         }
         return true;
+    }
+
+    // --- Drone zones (utm.ans.lt) ---
+
+    /**
+     * The zones in force, drawn as tiles over the map. Redrawn only when a new list comes or,
+     * checked once a minute, a temporary zone starts or ends.
+     */
+    private fun renderZones(zones: List<Zone>, fetchedAtMs: Long?) {
+        val now = System.currentTimeMillis()
+        zonesFetchedAtMs = fetchedAtMs
+        if (zones === zonesShown && now - zonesCheckedAtMs < 60_000) return
+        zonesCheckedAtMs = now
+        val active = zones.filter { it.activeAt(now) }
+        val activeIds = active.mapTo(HashSet()) { it.id }
+        if (zones === zonesShown && activeIds == zonesShownActive) return
+        val map = map ?: return
+        zonesShown = zones
+        zonesShownActive = activeIds
+        // the least strict first, so that the strictest are drawn on top
+        map.setAreas(active.sortedBy { it.restriction.severity }.map { zone ->
+            MapArea(zone.polygons, zone.strokeColor ?: defaultZoneStroke(zone.restriction), zone.fillColor ?: defaultZoneFill(zone.restriction))
+        })
+    }
+
+    /** A tap on the map: what the zones there are. */
+    private fun showZonesAt(position: Position) {
+        val now = System.currentTimeMillis()
+        val here = (zonesShown ?: return)
+            .filter { it.activeAt(now) && it.contains(position.lat, position.lon) }
+            .sortedByDescending { it.restriction.severity }
+        if (here.isEmpty()) return
+        val text = buildString {
+            for (zone in here) {
+                if (isNotEmpty()) append("\n\n")
+                append("${zone.name}: ${zoneRestrictionText(zone.restriction)}")
+                append("\n${zone.lower.ifEmpty { "?" }} - ${zone.upper.ifEmpty { "?" }}")
+                if (zone.reason.isNotEmpty()) append(", ${zone.reason}")
+                zone.validToMs?.let { append("\nUntil ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))}") }
+                if (zone.message.isNotEmpty()) append("\n${zone.message}")
+            }
+            zonesFetchedAtMs?.let {
+                val ago = if (now - it < DateUtils.MINUTE_IN_MILLIS) "just now"
+                    else DateUtils.getRelativeTimeSpanString(it, now, DateUtils.MINUTE_IN_MILLIS)
+                append("\n\nDownloaded $ago from utm.ans.lt")
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (here.size == 1) "Drone zone" else "Drone zones")
+            .setMessage(text)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun zoneRestrictionText(r: Zone.Restriction) = when (r) {
+        Zone.Restriction.PROHIBITED -> "Prohibited"
+        Zone.Restriction.REQ_AUTHORISATION -> "Authorisation required"
+        Zone.Restriction.CONDITIONAL -> "Conditional"
+        Zone.Restriction.NO_RESTRICTION -> "No restriction"
+    }
+
+    // the UTM map's own colours, for zones that do not give theirs
+    private fun defaultZoneStroke(r: Zone.Restriction) = when (r) {
+        Zone.Restriction.PROHIBITED -> 0xDDFF0000.toInt()
+        Zone.Restriction.NO_RESTRICTION -> 0xDDBCBC56.toInt()
+        else -> 0xDD002CFF.toInt()
+    }
+
+    private fun defaultZoneFill(r: Zone.Restriction) = when (r) {
+        Zone.Restriction.PROHIBITED -> 0x44FF0000
+        Zone.Restriction.NO_RESTRICTION -> 0x00000000
+        else -> 0x55FCE300
     }
 
     // --- FlightRadar24 nearby aircraft ---

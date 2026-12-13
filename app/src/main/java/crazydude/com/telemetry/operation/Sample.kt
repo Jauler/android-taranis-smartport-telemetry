@@ -29,6 +29,9 @@ sealed class Sample {
     /** Aircraft around the pilot (FlightRadar24). */
     data class Traffic(val aircraft: List<Aircraft>) : Sample()
 
+    /** The drone zones (utm.ans.lt) and when they were downloaded; none: switched off or never got. */
+    data class Zones(val zones: List<Zone>, val fetchedAtMs: Long?) : Sample()
+
     /** Where the pilot (the phone) is; null: not known. */
     data class PilotPosition(val position: Position?) : Sample()
 

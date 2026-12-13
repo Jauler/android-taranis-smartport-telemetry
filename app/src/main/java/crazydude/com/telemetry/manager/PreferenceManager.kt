@@ -258,6 +258,14 @@ class PreferenceManager(context: Context) {
         return sharedPreferences.getInt("home_line_color", defaultHomeLineColor)
     }
 
+    fun isUtmZonesEnabled(): Boolean {
+        return sharedPreferences.getBoolean("utm_zones_enabled", true)
+    }
+
+    fun isUtmZonesTtsEnabled(): Boolean {
+        return sharedPreferences.getBoolean("utm_zones_tts", true)
+    }
+
     fun isFr24Enabled(): Boolean {
         return sharedPreferences.getBoolean("fr24_enabled", false)
     }

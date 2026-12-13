@@ -111,6 +111,10 @@ class FlightOperation(
             is Sample.Traffic -> environment.traffic = sample.aircraft
             is Sample.PilotPosition -> environment.pilot = sample.position
             is Sample.FlightPlans -> environment.flightPlans = sample.plans
+            is Sample.Zones -> {
+                environment.zones = sample.zones
+                environment.zonesFetchedAtMs = sample.fetchedAtMs
+            }
             is Sample.Track, is Sample.Heartbeat -> {}
         }
     }
