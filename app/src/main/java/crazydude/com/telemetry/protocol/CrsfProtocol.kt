@@ -194,13 +194,10 @@ class CrsfProtocol : Protocol {
 
                             val flightMode = String(inputData, 1, stringLength-1 )
 
-                            when (flightMode) {
-                                "AIR", "ACRO", "MANU", "RTH", "HOLD", "HRST", "3CRS","CRUZ", "CRS", "CRSH", "WP", "ANGL", "STAB", "HOR" -> {
-                                    this.processArmed(true);
-                                }
-                                "WAIT", "!ERR", "OK" -> {
-                                    this.processArmed(false);
-                                }
+                            // failsafe alone does not tell whether it is armed
+                            val report = CrsfDataDecoder.parseFlightMode(flightMode)
+                            if (report != null && report.mode != DataDecoder.Companion.FlyMode.FAILSAFE) {
+                                this.processArmed(report.armed)
                             }
                         }
                     }

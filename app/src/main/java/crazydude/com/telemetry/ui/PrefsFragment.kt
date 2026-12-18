@@ -33,6 +33,7 @@ import crazydude.com.telemetry.service.DataService
 import crazydude.com.telemetry.terrain.TerrainInstaller
 import crazydude.com.telemetry.terrain.TerrainLoader
 import crazydude.com.telemetry.utils.FileLogger
+import crazydude.com.telemetry.vectoring.VectoringSettings
 import java.io.IOException
 
 class PrefsFragment : PreferenceFragmentCompat() {
@@ -139,6 +140,7 @@ class PrefsFragment : PreferenceFragmentCompat() {
             "terrain_los_warn_min_distance", 200f, 0f, 100000f,
             "The line of sight readout does not turn red while the aircraft is closer than this to the home point"
         )
+        bindVectoringPreferences()
         findPreference("terrain_info").setOnPreferenceClickListener {
             showTerrainDialog()
             return@setOnPreferenceClickListener true
@@ -456,7 +458,7 @@ class PrefsFragment : PreferenceFragmentCompat() {
      * Turns a plain preference into a "type a number of meters" one. The value is stored as a
      * string, like the values of the list preferences.
      */
-    private fun bindNumberPreference(key: String, default: Float, min: Float, max: Float, description: String) {
+    private fun bindNumberPreference(key: String, default: Float, min: Float, max: Float, description: String, unit: String = "m") {
         val preference = findPreference(key)
         val prefs = preferenceManager.sharedPreferences
 
@@ -465,7 +467,7 @@ class PrefsFragment : PreferenceFragmentCompat() {
         }
 
         fun refresh() {
-            preference.summary = "$description\n${formatNumber(current())} m"
+            preference.summary = "$description\n${formatNumber(current())} $unit"
         }
 
         refresh()
@@ -475,7 +477,7 @@ class PrefsFragment : PreferenceFragmentCompat() {
             editText.setText(formatNumber(current()))
             editText.setSelection(editText.text.length)
             AlertDialog.Builder(context!!)
-                .setTitle("${preference.title}, m")
+                .setTitle("${preference.title}, $unit")
                 .setView(editText)
                 .setPositiveButton("OK") { _, _ ->
                     val value = editText.text.toString().replace(',', '.').toFloatOrNull()
@@ -629,6 +631,54 @@ class PrefsFragment : PreferenceFragmentCompat() {
         }
     }
 
+    private fun bindVectoringPreferences() {
+        val d = VectoringSettings()
+        bindNumberPreference(
+            "vectoring_push_m", d.pushM.toFloat(), 100f, 1000f,
+            "How far ahead along the line the heading points. Shorter: back to the line sooner, corners followed " +
+                    "closer; longer: steadier headings, corners cut more"
+        )
+        bindNumberPreference(
+            "vectoring_reversal_m", d.reversalM.toFloat(), 50f, 500f,
+            "How far the aircraft must fly back along the line before the guidance turns round with it"
+        )
+        bindNumberPreference(
+            "vectoring_reversal_s", d.reversalMs / 1000f, 0f, 60f,
+            "How long the aircraft must keep flying back along the line before the guidance turns round with it", "s"
+        )
+        bindNumberPreference(
+            "vectoring_window_m", d.windowM.toFloat(), 50f, 2000f,
+            "The least distance along the line, either side of the aircraft's last point, where its closest point is " +
+                    "looked for first. It grows to cover what can be flown since the previous position"
+        )
+        bindNumberPreference(
+            "vectoring_jump_margin_m", d.jumpMarginM.toFloat(), 0f, 2000f,
+            "How much nearer a point outside the search window must be to be taken instead. 0: always the nearest " +
+                    "point of the whole line"
+        )
+        bindNumberPreference(
+            "vectoring_reassurance_s", d.reassuranceMs / 1000f, 10f, 120f,
+            "The longest silence while following the line: when nothing has been said for this long, the heading " +
+                    "and the distance left are said", "s"
+        )
+        bindNumberPreference(
+            "vectoring_no_position_s", d.noPositionMs / 1000f, 10f, 120f,
+            "How long without a new position before \"No position\" is said", "s"
+        )
+        findPreference("vectoring_active_plan").setOnPreferenceClickListener {
+            showManageFlightPlansDialog()
+            return@setOnPreferenceClickListener true
+        }
+        updateActivePlanSummary()
+    }
+
+    private fun updateActivePlanSummary() {
+        val id = prefManager.getVectoringPlanId()
+        val plan = flightPlanManager.getPlans().firstOrNull { it.id == id }
+        findPreference("vectoring_active_plan").summary =
+            (plan?.name ?: "None") + "\nChosen in Manage flight plans; a change takes effect at the next arming"
+    }
+
     private fun showManageFlightPlansDialog() {
         val plans = flightPlanManager.getPlans()
         if (plans.isEmpty()) {
@@ -636,7 +686,10 @@ class PrefsFragment : PreferenceFragmentCompat() {
             return
         }
 
-        val names = plans.map { "${it.name} (${it.waypoints.size} pts)${if (!it.visible) " [hidden]" else ""}" }.toTypedArray()
+        val activeId = prefManager.getVectoringPlanId()
+        val names = plans.map {
+            "${it.name} (${it.waypoints.size} pts)${if (!it.visible) " [hidden]" else ""}${if (it.id == activeId) " [active]" else ""}"
+        }.toTypedArray()
         AlertDialog.Builder(context!!)
             .setTitle("Flight Plans")
             .setItems(names) { _, which ->
@@ -648,7 +701,8 @@ class PrefsFragment : PreferenceFragmentCompat() {
 
     private fun showFlightPlanOptionsDialog(plan: FlightPlanManager.FlightPlan) {
         val visibilityLabel = if (plan.visible) "Hide" else "Show"
-        val options = arrayOf(visibilityLabel, "Delete", "Rename")
+        val active = prefManager.getVectoringPlanId() == plan.id
+        val options = arrayOf(visibilityLabel, "Delete", "Rename", if (active) "Make inactive" else "Make active for vectoring")
         AlertDialog.Builder(context!!)
             .setTitle(plan.name)
             .setItems(options) { _, which ->
@@ -662,6 +716,8 @@ class PrefsFragment : PreferenceFragmentCompat() {
                             .setTitle("Delete ${plan.name}?")
                             .setPositiveButton("Delete") { _, _ ->
                                 flightPlanManager.deletePlan(plan.id)
+                                if (prefManager.getVectoringPlanId() == plan.id) prefManager.setVectoringPlanId(null)
+                                updateActivePlanSummary()
                                 Toast.makeText(context, "Plan deleted", Toast.LENGTH_SHORT).show()
                             }
                             .setNegativeButton("Cancel", null)
@@ -678,11 +734,17 @@ class PrefsFragment : PreferenceFragmentCompat() {
                                 val name = editText.text.toString().trim()
                                 if (name.isNotEmpty()) {
                                     flightPlanManager.renamePlan(plan.id, name)
+                                    updateActivePlanSummary()
                                     Toast.makeText(context, "Plan renamed", Toast.LENGTH_SHORT).show()
                                 }
                             }
                             .setNegativeButton("Cancel", null)
                             .show()
+                    }
+                    3 -> {
+                        prefManager.setVectoringPlanId(if (active) null else plan.id)
+                        updateActivePlanSummary()
+                        Toast.makeText(context, if (active) "No active plan" else "${plan.name} is the active plan", Toast.LENGTH_SHORT).show()
                     }
                 }
             }

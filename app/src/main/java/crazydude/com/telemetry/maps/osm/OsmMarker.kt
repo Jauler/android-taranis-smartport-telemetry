@@ -51,4 +51,8 @@ class OsmMarker(icon: Int, color: Int?, position: Position, private val mapView:
     override fun remove() {
         marker.remove(mapView)
     }
+
+    override fun centerAnchor() {
+        marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+    }
 }

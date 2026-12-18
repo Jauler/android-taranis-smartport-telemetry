@@ -2,6 +2,7 @@ package crazydude.com.telemetry.operation
 
 import crazydude.com.telemetry.manager.TerrainMonitor
 import crazydude.com.telemetry.maps.Position
+import crazydude.com.telemetry.vectoring.VectoringView
 
 /**
  * One flight: from connecting to a manual disconnect (or app kill), or from starting a replay to
@@ -17,6 +18,8 @@ class Flight(val kind: Kind, val startedAtMs: Long) {
 
     /** Every position with a GPS fix, in order. */
     val track = ArrayList<Position>()
+    /** When each point of [track] came, ms. */
+    val trackTimesMs = ArrayList<Long>()
     /** Counts the times the track started anew (replay played again). */
     var trackResets = 0
     /** Along the track, meters. */
@@ -26,6 +29,11 @@ class Flight(val kind: Kind, val startedAtMs: Long) {
     var home: Position? = null
 
     var terrain: TerrainMonitor.State? = null
+    /** When [terrain] arrived ([FlightOperation.Pass.nowMs]); [Long.MIN_VALUE]: never. */
+    var terrainArrivalMs = Long.MIN_VALUE
+
+    /** Vectoring along the active plan; null: vectoring is off, or not for this flight (replay). */
+    var vectoring: VectoringView? = null
 
     var link: LinkStatus? = null
     var protocol: String? = null
@@ -41,10 +49,13 @@ class Flight(val kind: Kind, val startedAtMs: Long) {
     fun restart() {
         values = FlightValues()
         track.clear()
+        trackTimesMs.clear()
         trackResets++
         traveledDistance = 0.0
         home = null
         terrain = null
+        terrainArrivalMs = Long.MIN_VALUE
+        vectoring = null
         lastArrival.fill(Long.MIN_VALUE)
         stale = emptySet()
     }
@@ -54,7 +65,7 @@ class Flight(val kind: Kind, val startedAtMs: Long) {
         val from = if (sameTrack) knownPoints else 0
         return FlightSnapshot(
             kind, values.copy(), trackResets, track.size, ArrayList(track.subList(from, track.size)), from,
-            traveledDistance, home, terrain, link, protocol, stale, telemetryRate
+            traveledDistance, home, terrain, link, protocol, stale, telemetryRate, vectoring
         )
     }
 }
@@ -73,7 +84,8 @@ class FlightSnapshot(
     val link: LinkStatus?,
     val protocol: String?,
     val stale: Set<Sensor>,
-    val telemetryRate: Int
+    val telemetryRate: Int,
+    val vectoring: VectoringView?
 )
 
 /** Readouts whose values can grow old. */

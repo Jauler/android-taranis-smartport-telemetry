@@ -98,56 +98,11 @@ class CrsfDataDecoder(listener: Listener) : DataDecoder(listener) {
                 data.rawData?.let {
                     val stringLength = it.indexOfFirst { it == 0x00.toByte() }
                     val flightMode = String(it, 1, stringLength-1 )
-
-                    when (flightMode) {
-                        "AIR", "ACRO" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.ACRO, null)
-                        }
-                        "!FS!" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.FAILSAFE, null)
-                        }
-                        "MANU" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.MANUAL, null)
-                        }
-                        "RTH" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.RTH, null)
-                        }
-                        "HOLD" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.LOITER, null)
-                        }
-                        "HRST" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.HOME_RESET, null)
-                        }
-                        "3CRS","CRUZ" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.CRUISE3D, null)
-                        }
-                        "CRS", "CRSH" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.CRUISE, null)
-                        }
-                        "AH" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.ALTHOLD, null)
-                        }
-                        "WP" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.WAYPOINT, null)
-                        }
-                        "ANGL", "STAB" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.ANGLE, null)
-                        }
-                        "HOR" -> {
-                            listener.onFlyModeData(true, false, Companion.FlyMode.HORIZON, null)
-                        }
-                        "WAIT" -> {
-                            listener.onFlyModeData(false, false, Companion.FlyMode.WAIT, null)
-                        }
-                        "!ERR" -> {
-                            listener.onFlyModeData(false, false, Companion.FlyMode.ERROR, null)
-                        }
-                        "OK" -> {
-                            listener.onFlyModeData(false, false, Companion.FlyMode.ACRO, null)
-                        }
-                        else -> {
-                            Log.d("CrsfData", "Bad mode $flightMode")
-                        }
+                    val report = parseFlightMode(flightMode)
+                    if (report != null) {
+                        listener.onFlyModeData(report.armed, false, report.mode, null)
+                    } else {
+                        Log.d("CrsfData", "Bad mode $flightMode")
                     }
                 }
             }
@@ -212,6 +167,59 @@ class CrsfDataDecoder(listener: Listener) : DataDecoder(listener) {
 
         if (decoded) {
             listener.onSuccessDecode()
+        }
+    }
+
+    /** A flight mode as the flight controller reported it: whether it is armed, and the mode, if known. */
+    class FlightModeReport(val armed: Boolean, val mode: DataDecoder.Companion.FlyMode?)
+
+    companion object {
+        private val DISARMED_STATES = mapOf(
+            "WAIT" to DataDecoder.Companion.FlyMode.WAIT,
+            "!ERR" to DataDecoder.Companion.FlyMode.ERROR,
+            "OK" to DataDecoder.Companion.FlyMode.ACRO
+        )
+
+        private val MODES = mapOf(
+            "AIR" to DataDecoder.Companion.FlyMode.ACRO,
+            "ACRO" to DataDecoder.Companion.FlyMode.ACRO,
+            "!FS!" to DataDecoder.Companion.FlyMode.FAILSAFE,
+            "MANU" to DataDecoder.Companion.FlyMode.MANUAL,
+            "PASS" to DataDecoder.Companion.FlyMode.MANUAL,
+            "RTH" to DataDecoder.Companion.FlyMode.RTH,
+            "HOLD" to DataDecoder.Companion.FlyMode.LOITER,
+            "POSH" to DataDecoder.Companion.FlyMode.HOLD,
+            "HRST" to DataDecoder.Companion.FlyMode.HOME_RESET,
+            "3CRS" to DataDecoder.Companion.FlyMode.CRUISE3D,
+            "CRUZ" to DataDecoder.Companion.FlyMode.CRUISE3D,
+            "CRS" to DataDecoder.Companion.FlyMode.CRUISE,
+            "CRSH" to DataDecoder.Companion.FlyMode.CRUISE,
+            "AH" to DataDecoder.Companion.FlyMode.ALTHOLD,
+            "ALTH" to DataDecoder.Companion.FlyMode.ALTHOLD,
+            "WP" to DataDecoder.Companion.FlyMode.WAYPOINT,
+            "ANGL" to DataDecoder.Companion.FlyMode.ANGLE,
+            "STAB" to DataDecoder.Companion.FlyMode.ANGLE,
+            "HOR" to DataDecoder.Companion.FlyMode.HORIZON
+        )
+
+        /**
+         * The text of a CRSF flight mode frame.
+         *
+         * - INAV says "OK", "WAIT" or "!ERR" while disarmed, and the mode while armed.
+         * - Betaflight (and ArduPilot) always say the mode, and add one character while
+         *   disarmed: '*' ready to arm, '!' arming disabled, '?' GPS rescue not ready.
+         * - "!FS!" alone is failsafe, armed or not: it is reported as armed, as before.
+         *
+         * A mode not known here is reported without a mode. Null: not a flight mode.
+         */
+        fun parseFlightMode(text: String): FlightModeReport? {
+            if (text.isEmpty()) return null
+            DISARMED_STATES[text]?.let { return FlightModeReport(false, it) }
+            if (text == "!FS!") return FlightModeReport(true, DataDecoder.Companion.FlyMode.FAILSAFE)
+            val disarmed = text.last() in "*!?"
+            val name = if (disarmed) text.dropLast(1) else text
+            if (name.isEmpty() || name.any { it < ' ' || it > '~' }) return null
+            return FlightModeReport(!disarmed, MODES[name])
         }
     }
 }

@@ -40,6 +40,7 @@ import crazydude.com.telemetry.operation.LinkStatus
 import crazydude.com.telemetry.operation.Sample
 import crazydude.com.telemetry.operation.monitors.AircraftMonitor
 import crazydude.com.telemetry.operation.monitors.LinkMonitor
+import crazydude.com.telemetry.operation.monitors.VectoringMonitor
 import crazydude.com.telemetry.operation.monitors.ZoneMonitor
 import crazydude.com.telemetry.operation.processors.FreshnessProcessor
 import crazydude.com.telemetry.operation.processors.TerrainProcessor
@@ -96,6 +97,10 @@ class DataService : Service() {
     private var userDisconnect = false
     @Volatile
     private var connectedOnce = false
+    /** A screen shows the terrain readouts. */
+    private var terrainOnScreen = false
+    /** A live flight is open (between [startLiveFlight] and [endLiveFlight]). */
+    private var liveFlight = false
     private var csv: CsvRecorder? = null
 
     /** The replay being played, null when none. */
@@ -150,6 +155,7 @@ class DataService : Service() {
         if (key == "fr24_enabled") applyFr24Setting()
         if (key == "utm_zones_enabled") applyZonesSetting()
         if (key == "utm_zones_enabled" || key == "utm_atz_enabled" || key == "utm_atz_distance_km") applyAtzSetting()
+        if (key != null && key.startsWith("vectoring_")) applyVectoringSetting()
     }
 
     override fun onCreate() {
@@ -161,7 +167,8 @@ class DataService : Service() {
             listOf(
                 LinkMonitor { canReconnect() },
                 AircraftMonitor({ preferenceManager.getFr24WarningDistanceM() }, { preferenceManager.getFr24WarningAltCeilingM() }),
-                ZoneMonitor()
+                ZoneMonitor(),
+                VectoringMonitor()
             )
         )
         alerts = Alerts(this, preferenceManager)
@@ -178,6 +185,7 @@ class DataService : Service() {
         listenForNetwork()
         preferenceManager.registerListener(settingsListener)
         reloadFlightPlans()
+        applyVectoringSetting()
 
         startInForeground()
         mainHandler.post(heartbeat)
@@ -247,6 +255,10 @@ class DataService : Service() {
         operation.submit(Sample.Atz(if (km != null) AtzList.zones(km) else emptyList()))
     }
 
+    private fun applyVectoringSetting() {
+        operation.submit(Sample.Vectoring(preferenceManager.getVectoringConfig()))
+    }
+
     /** A zone download that failed is tried again as soon as a network comes up. */
     private fun listenForNetwork() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -270,6 +282,7 @@ class DataService : Service() {
         applyZonesSetting()
         applyAtzSetting()
         reloadFlightPlans()
+        applyVectoringSetting()
         pilot.start()  // the location permission may have been granted since
     }
 
@@ -277,9 +290,19 @@ class DataService : Service() {
         operation.submit(Sample.FlightPlans(FlightPlanManager(this).getPlans()))
     }
 
-    /** The terrain readouts are calculated only while a screen shows them. */
+    /** Whether a screen shows the terrain readouts. */
     fun setTerrainActive(active: Boolean) {
-        terrainMonitor.listener = if (active) terrainListener else null
+        terrainOnScreen = active
+        updateTerrain()
+    }
+
+    /**
+     * The terrain readouts are calculated while a screen shows them, and through a live flight
+     * whether a screen is on or not: vectoring speaks the line of sight.
+     */
+    private fun updateTerrain() {
+        val listener = if (terrainOnScreen || liveFlight) terrainListener else null
+        if (terrainMonitor.listener !== listener) terrainMonitor.listener = listener
     }
 
     private fun canReconnect(): Boolean =
@@ -304,12 +327,16 @@ class DataService : Service() {
         connectedOnce = false
         userDisconnect = false
         startCsv()
+        liveFlight = true
+        updateTerrain()
     }
 
     private fun endLiveFlight() {
         csv?.close()
         csv = null
         operation.closeFlight()
+        liveFlight = false
+        updateTerrain()
     }
 
     /**

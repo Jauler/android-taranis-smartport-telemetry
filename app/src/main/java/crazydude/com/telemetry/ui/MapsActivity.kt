@@ -2,6 +2,7 @@ package crazydude.com.telemetry.ui
 
 import crazydude.com.telemetry.ingestion.ReplaySession
 import crazydude.com.telemetry.operation.Aircraft
+import crazydude.com.telemetry.operation.EnvironmentSnapshot
 import crazydude.com.telemetry.operation.Event
 import crazydude.com.telemetry.operation.Flight
 import crazydude.com.telemetry.operation.FlightSnapshot
@@ -10,6 +11,8 @@ import crazydude.com.telemetry.operation.LinkStatus
 import crazydude.com.telemetry.operation.Sensor
 import crazydude.com.telemetry.operation.Zone
 import crazydude.com.telemetry.output.Alerts
+import crazydude.com.telemetry.vectoring.VectoringConfig
+import crazydude.com.telemetry.vectoring.VectoringView
 import java.util.concurrent.Executor
 import android.app.Activity
 import android.app.PendingIntent
@@ -165,6 +168,10 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private var headingPolyline: MapLine? = null
     private var flightPlanLines: MutableList<MapLine> = mutableListOf()
     private var flightPlanLabels: MutableList<MapLabel> = mutableListOf()
+    /** The plan drawn heavier: the one vectoring guides along; null: none. */
+    private var emphasizedPlanId: String? = null
+    /** The point the vectoring heading points at. */
+    private var vectorTarget: MapMarker? = null
     private var homeLine: MapLine? = null
     // red marks on the home line where the line of sight to the aircraft is obstructed
     private val losBlockedLines = ArrayList<MapLine>()
@@ -219,6 +226,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private lateinit var bottomList: FlowLayout
     private lateinit var rootLayout: CoordinatorLayout
     private lateinit var compassHeading: TextViewOutline
+    private lateinit var vectoringReadout: TextViewOutline
     private lateinit var mapHolder: FrameLayout
     private lateinit var mapViewHolder: FrameLayout
     private lateinit var rc_widget: RCWidget
@@ -365,6 +373,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         mapTypeButton = findViewById(R.id.map_type_button)
         northUpButton = findViewById(R.id.north_up_button)
         compassHeading = findViewById(R.id.compass_heading)
+        vectoringReadout = findViewById(R.id.vectoring_readout)
         myLocationButton = findViewById(R.id.my_location_button)
         settingsButton = findViewById(R.id.settings_button)
         replayButton = findViewById(R.id.replay_button)
@@ -590,6 +599,8 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         flightPlanLines.clear()
         flightPlanLabels.forEach { it.remove() }
         flightPlanLabels.clear()
+        vectorTarget?.remove()
+        vectorTarget = null
         homeLine?.remove()
         homeLine = null
         losBlockedLines.forEach { it.remove() }
@@ -717,18 +728,63 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         flightPlanLines.clear()
         flightPlanLabels.forEach { it.remove() }
         flightPlanLabels.clear()
+        // the plans the data service has loaded into the environment
+        val (plans, emphasized) = dataService?.operation?.read { flight, environment ->
+            Pair(environment.flightPlans, vectoringPlanId(flight?.vectoring, environment.flightPlans, environment.vectoring))
+        } ?: Pair(FlightPlanManager(this).getPlans(), null)
+        emphasizedPlanId = emphasized
         if (!preferenceManager.isFlightPlansEnabled()) return
         val showNames = preferenceManager.isFlightPlanNamesEnabled()
-        // the plans the data service has loaded into the environment
-        val plans = dataService?.operation?.read { _, environment -> environment.flightPlans } ?: FlightPlanManager(this).getPlans()
         for (plan in plans) {
-            if (!plan.visible || plan.waypoints.size < 2) continue
+            // the plan vectoring guides along is shown even when hidden
+            if ((!plan.visible && plan.id != emphasized) || plan.waypoints.size < 2) continue
             val line = map?.addPolyline(4f, preferenceManager.getFlightPlanColor(), *plan.waypoints.toTypedArray())
             if (line != null) {
+                if (plan.id == emphasized) line.emphasize()
                 flightPlanLines.add(line)
             }
             if (showNames && plan.name.isNotEmpty()) {
                 map?.addLabel(plan.name, plan.waypoints[0])?.let { flightPlanLabels.add(it) }
+            }
+        }
+    }
+
+    /** The plan vectoring guides along, or would at the next arming; null: none, or vectoring off. */
+    private fun vectoringPlanId(view: VectoringView?, plans: List<FlightPlanManager.FlightPlan>, config: VectoringConfig): String? {
+        if (!config.enabled) return null
+        return view?.planId ?: plans.firstOrNull { it.id == config.planId }?.id
+    }
+
+    /** The vectoring readout under the compass heading, the point the heading points at, and the plan drawn heavier. */
+    private fun renderVectoring(view: VectoringView?, environment: EnvironmentSnapshot?) {
+        val config = environment?.vectoring ?: VectoringConfig()
+        val plans = environment?.flightPlans ?: emptyList()
+        if (vectoringPlanId(view, plans, config) != emphasizedPlanId) drawFlightPlans()
+        val text = when {
+            !config.enabled -> null
+            view == null -> "VECTOR · " + (plans.firstOrNull { it.id == config.planId }?.name ?: "NO PLAN")
+            view.status == VectoringView.Status.NO_PLAN -> "VECTOR · NO PLAN"
+            view.status == VectoringView.Status.DISARMED -> "VECTOR · DISARMED"
+            view.status == VectoringView.Status.NO_POSITION -> "VECTOR · NO POSITION"
+            else -> Alerts.shortHeading(view.headingDeg ?: 0) + (view.leftM?.let { " · ${Alerts.shortDistance(it)}" } ?: "") +
+                if (view.forward) "" else " · RETURN"
+        }
+        if (text == null) {
+            if (vectoringReadout.visibility != View.GONE) vectoringReadout.visibility = View.GONE
+        } else {
+            vectoringReadout.setTextIfChanged(text)
+            if (vectoringReadout.visibility != View.VISIBLE) vectoringReadout.visibility = View.VISIBLE
+        }
+        val target = if (config.enabled && view?.status == VectoringView.Status.FOLLOWING) view.target else null
+        if (target == null) {
+            vectorTarget?.remove()
+            vectorTarget = null
+        } else {
+            val marker = vectorTarget
+            if (marker == null) {
+                vectorTarget = map?.addMarker(R.drawable.ic_vector_target, target)?.also { it.centerAnchor() }
+            } else if (marker.position != target) {
+                marker.position = target
             }
         }
     }
@@ -1751,6 +1807,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         renderTerrain(flight?.terrain ?: TerrainMonitor.EMPTY_STATE)
         renderZones(environment?.zones ?: emptyList(), environment?.atz ?: emptyList(), environment?.zonesFetchedAtMs)
         renderTraffic(environment?.traffic ?: emptyList())
+        renderVectoring(flight?.vectoring, environment)
         renderReplay()
     }
 
@@ -1823,6 +1880,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
             is Event.ProtocolDetected -> Toast.makeText(this, "Protocol: ${event.name}", Toast.LENGTH_SHORT).show()
             is Event.TrafficWarning -> Toast.makeText(this, Alerts.shortWarning(event), Toast.LENGTH_LONG).show()
             is Event.ZoneWarning -> Toast.makeText(this, Alerts.shortZoneWarning(event.zone), Toast.LENGTH_LONG).show()
+            is Event.Vector -> Toast.makeText(this, Alerts.shortVector(event.cue), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -2788,7 +2846,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
 
     /**
      * The terrain readouts are calculated by the data service while this screen is visible (and
-     * the service is bound). Without a screen nothing is computed that nobody sees.
+     * the service is bound), and through a live flight anyway (for vectoring).
      */
     private fun attachTerrain() {
         val service = dataService ?: return

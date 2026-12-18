@@ -2,6 +2,7 @@ package crazydude.com.telemetry.operation
 
 import crazydude.com.telemetry.manager.FlightPlanManager
 import crazydude.com.telemetry.maps.Position
+import crazydude.com.telemetry.vectoring.VectoringConfig
 
 /**
  * The world the flights happen in: lives as long as the service, not stored in logs. Plain data:
@@ -20,8 +21,10 @@ class Environment {
     var zonesFetchedAtMs: Long? = null
     /** The aerodrome traffic zones with their safety distance; empty: switched off. */
     var atz: List<Zone> = emptyList()
+    /** Vectoring as set in the settings. */
+    var vectoring = VectoringConfig()
 
-    fun snapshot() = EnvironmentSnapshot(pilot, traffic, flightPlans, zones, zonesFetchedAtMs, atz)
+    fun snapshot() = EnvironmentSnapshot(pilot, traffic, flightPlans, zones, zonesFetchedAtMs, atz, vectoring)
 }
 
 class EnvironmentSnapshot(
@@ -30,5 +33,6 @@ class EnvironmentSnapshot(
     val flightPlans: List<FlightPlanManager.FlightPlan>,
     val zones: List<Zone>,
     val zonesFetchedAtMs: Long?,
-    val atz: List<Zone>
+    val atz: List<Zone>,
+    val vectoring: VectoringConfig
 )

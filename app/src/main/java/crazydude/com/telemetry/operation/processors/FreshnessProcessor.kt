@@ -27,6 +27,7 @@ class FreshnessProcessor : FlightOperation.Processor {
                 sensorsIn(sample.frame).forEach { flight.lastArrival[it.ordinal] = pass.nowMs }
             }
             is Sample.Track -> if (sample.positions.isNotEmpty()) flight.lastArrival[Sensor.GPS.ordinal] = pass.nowMs
+            is Sample.Terrain -> flight.terrainArrivalMs = pass.nowMs
             is Sample.Heartbeat -> {
                 val now = sample.nowMs
                 flight.stale = Sensor.values().filter {

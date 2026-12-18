@@ -3,6 +3,8 @@ package crazydude.com.telemetry.manager
 import android.content.Context
 import crazydude.com.telemetry.R
 import crazydude.com.telemetry.maps.osm.OsmMapWrapper
+import crazydude.com.telemetry.vectoring.VectoringConfig
+import crazydude.com.telemetry.vectoring.VectoringSettings
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -345,6 +347,41 @@ class PreferenceManager(context: Context) {
         return getFloat("terrain_los_warn_min_distance", 200f)
     }
 
+    // --- Vectoring ---
+
+    fun isVectoringEnabled(): Boolean {
+        return sharedPreferences.getBoolean("vectoring_enabled", false)
+    }
+
+    fun isVectoringTtsEnabled(): Boolean {
+        return sharedPreferences.getBoolean("vectoring_tts", true)
+    }
+
+    /** The plan vectoring guides along; null: none chosen. */
+    fun getVectoringPlanId(): String? {
+        return sharedPreferences.getString("vectoring_plan_id", null)
+    }
+
+    fun setVectoringPlanId(id: String?) {
+        sharedPreferences.edit().putString("vectoring_plan_id", id).apply()
+    }
+
+    fun getVectoringConfig(): VectoringConfig {
+        val d = VectoringSettings()
+        return VectoringConfig(
+            isVectoringEnabled(),
+            getVectoringPlanId(),
+            VectoringSettings(
+                pushM = getFloat("vectoring_push_m", d.pushM.toFloat()).toDouble(),
+                reversalM = getFloat("vectoring_reversal_m", d.reversalM.toFloat()).toDouble(),
+                reversalMs = (getFloat("vectoring_reversal_s", d.reversalMs / 1000f) * 1000).toLong(),
+                windowM = getFloat("vectoring_window_m", d.windowM.toFloat()).toDouble(),
+                jumpMarginM = getFloat("vectoring_jump_margin_m", d.jumpMarginM.toFloat()).toDouble(),
+                reassuranceMs = (getFloat("vectoring_reassurance_s", d.reassuranceMs / 1000f) * 1000).toLong(),
+                noPositionMs = (getFloat("vectoring_no_position_s", d.noPositionMs / 1000f) * 1000).toLong()
+            )
+        )
+    }
 
     // --- ELRS sniffer binding phrases ---
 

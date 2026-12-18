@@ -2,6 +2,7 @@ package crazydude.com.telemetry.integration
 
 import crazydude.com.telemetry.ingestion.SampleAssembler
 import crazydude.com.telemetry.logger.RcFrameThrottle
+import crazydude.com.telemetry.manager.FlightPlanManager
 import crazydude.com.telemetry.maps.Position
 import crazydude.com.telemetry.operation.Command
 import crazydude.com.telemetry.operation.Event
@@ -12,6 +13,7 @@ import crazydude.com.telemetry.operation.Sample
 import crazydude.com.telemetry.operation.TestData
 import crazydude.com.telemetry.operation.monitors.AircraftMonitor
 import crazydude.com.telemetry.operation.monitors.LinkMonitor
+import crazydude.com.telemetry.operation.monitors.VectoringMonitor
 import crazydude.com.telemetry.operation.monitors.ZoneMonitor
 import crazydude.com.telemetry.ingestion.ZoneParser
 import crazydude.com.telemetry.operation.processors.FreshnessProcessor
@@ -20,6 +22,9 @@ import crazydude.com.telemetry.output.CsvRecorder
 import crazydude.com.telemetry.protocol.CrsfProtocol
 import crazydude.com.telemetry.protocol.decoder.DataDecoder
 import crazydude.com.telemetry.utils.GeoUtils
+import crazydude.com.telemetry.vectoring.VectorCue
+import crazydude.com.telemetry.vectoring.VectoringConfig
+import crazydude.com.telemetry.vectoring.VectoringView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,7 +43,7 @@ class FlightOperationIntegrationTest {
     private val commands = ArrayList<Command>()
     private val operation = FlightOperation(
         listOf(TrackProcessor(), FreshnessProcessor()),
-        listOf(LinkMonitor { true }, AircraftMonitor({ 5000 }, { 1500 }), ZoneMonitor())
+        listOf(LinkMonitor { true }, AircraftMonitor({ 5000 }, { 1500 }), ZoneMonitor(), VectoringMonitor())
     ) { now }.also {
         it.subscribeEvents(Executor { r -> r.run() }) { e -> events.add(e) }
         it.subscribeCommands(Executor { r -> r.run() }) { c -> commands.add(c) }
@@ -81,6 +86,31 @@ class FlightOperationIntegrationTest {
         }
         val warnings = events.filterIsInstance<Event.ZoneWarning>()
         assertEquals(listOf("URVI01", "URVI01", "URVI01"), warnings.map { it.zone.id })
+    }
+
+    @Test
+    fun aBetaflightFlightIsGuidedAlongThePlanOnceArmed() {
+        val plan = FlightPlanManager.FlightPlan("p", "River", listOf(Position(54.90, 24.40), Position(54.95, 24.40)), 0)
+        operation.submit(Sample.FlightPlans(listOf(plan)))
+        operation.submit(Sample.Vectoring(VectoringConfig(true, "p")))
+        operation.openFlight(Flight.Kind.LIVE)
+        // on the ground: Betaflight adds '*' while disarmed
+        receive(CrsfFrames.gps(54.90, 24.40, 100, 12), pad, CrsfFrames.flightMode("AIR*"), pad, pad)
+        assertTrue(events.none { it is Event.Vector })
+        assertEquals("Disarmed", if (flight().values.flyMode!!.armed) "Armed" else "Disarmed")
+        receive(CrsfFrames.flightMode("AIR"), pad, pad)
+        val cues = events.filterIsInstance<Event.Vector>().map { it.cue }
+        assertEquals(listOf(VectorCue.Armed("River"), VectorCue.Heading(360, null)), cues)
+        // flying north along it, a fix every 3 s
+        for (i in 1..20) {
+            now += 3000
+            receive(CrsfFrames.gps(54.90 + i * 0.0006, 24.40, 100, 12), pad, pad)
+            operation.submit(Sample.Heartbeat(now))
+        }
+        assertEquals(VectoringView.Status.FOLLOWING, flight().vectoring!!.status)
+        assertTrue(events.filterIsInstance<Event.Vector>().any { it.cue is VectorCue.Reassurance })
+        receive(CrsfFrames.flightMode("AIR!"), pad, pad)
+        assertEquals(VectoringView.Status.DISARMED, flight().vectoring!!.status)
     }
 
     @Test

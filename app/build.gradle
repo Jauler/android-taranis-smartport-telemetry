@@ -59,6 +59,15 @@ android {
         noCompress 'tpk'
     }
 
+    testOptions {
+        unitTests.all {
+            // The vectoring harness over real logs runs only when given their folder:
+            // ./gradlew :app:testDebugUnitTest --tests '*VectoringLogHarness*' -Dvectoring.logs=<folder>
+            def logs = System.getProperty('vectoring.logs')
+            if (logs != null) systemProperty 'vectoring.logs', logs
+        }
+    }
+
     sourceSets {
         main {
             proto {

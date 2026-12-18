@@ -1,5 +1,7 @@
 package crazydude.com.telemetry.operation
 
+import crazydude.com.telemetry.vectoring.VectorCue
+
 /** Something that happened, raised by a monitor and delivered once to each subscriber. */
 sealed class Event {
     object Connected : Event()
@@ -15,6 +17,8 @@ sealed class Event {
     data class TrafficWarning(val aircraft: Aircraft, val distanceMeters: Double, val bearingDeg: Double) : Event()
     /** The drone is in a zone where flying is prohibited or needs an authorisation (the strictest one). */
     data class ZoneWarning(val zone: Zone) : Event()
+    /** Vectoring tells the pilot something. */
+    data class Vector(val cue: VectorCue) : Event()
 }
 
 /** What a monitor asks Ingestion to do. */
