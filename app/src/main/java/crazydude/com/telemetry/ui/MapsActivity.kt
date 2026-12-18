@@ -300,6 +300,17 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
 
     private var lastConnectionType = CONNTYPE_NONE;
 
+    /** What the connect button is set up to do in a live flight. */
+    private enum class LiveButton {
+        /** Not a live flight's button (idle, replay, connecting). */
+        NONE,
+        /** Pressed: what it does next follows the flight's state. */
+        PRESSED,
+        DISCONNECT,
+        RECONNECT
+    }
+    private var liveButton = LiveButton.NONE
+
     private val serviceConnection: ServiceConnection = object : ServiceConnection {
         override fun onServiceDisconnected(p0: ComponentName?) {
             events?.close()
@@ -1244,39 +1255,59 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
                     connectToUSBDevice(port, connection)
                 }
             } else {
-                val pendingIntent =
-                    PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_DEVICE), 0)
-                registerReceiver(object : BroadcastReceiver() {
-                    override fun onReceive(context: Context?, intent: Intent?) {
-                        if (ACTION_USB_DEVICE == intent?.action) {
-                            synchronized(this) {
-                                val device: UsbDevice? =
-                                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
-
-                                if (intent.getBooleanExtra(
-                                        UsbManager.EXTRA_PERMISSION_GRANTED,
-                                        false
-                                    )
-                                ) {
-                                    device?.apply {
-                                        connectUSB()
-                                    }
-                                } else {
-                                    Toast.makeText(
-                                        this@MapsActivity,
-                                        "You need to allow permission in order to connect with a usb",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        }
-
-                        unregisterReceiver(this)
-                    }
-                }, IntentFilter(ACTION_USB_DEVICE))
-                usbManager.requestPermission(driver.device, pendingIntent)
+                requestUsbPermission(usbManager, driver.device) { connectUSB() }
             }
         }
+    }
+
+    /** Asks for the permission to open [device]; [onGranted] once it is given. */
+    private fun requestUsbPermission(usbManager: UsbManager, device: UsbDevice, onGranted: () -> Unit) {
+        val pendingIntent = PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_DEVICE), 0)
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (ACTION_USB_DEVICE == intent?.action) {
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    if (granted && intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) != null) {
+                        onGranted()
+                    } else if (!granted) {
+                        Toast.makeText(
+                            this@MapsActivity,
+                            "You need to allow permission in order to connect with a usb",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                unregisterReceiver(this)
+            }
+        }, IntentFilter(ACTION_USB_DEVICE))
+        usbManager.requestPermission(device, pendingIntent)
+    }
+
+    /**
+     * The live flight's lost link is connected again: the same USB device (by vendor and product),
+     * or in debug builds the debug link. The flight goes on.
+     */
+    private fun reconnect() {
+        val service = dataService ?: return
+        val wanted = service.lostUsbDevice()
+        if (wanted == null) {
+            service.reconnectDebugLink()
+            return
+        }
+        val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val driver = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)
+            .firstOrNull { wanted.matches(it.device) }
+        val port = driver?.ports?.firstOrNull()
+        if (driver == null || port == null) {
+            Toast.makeText(this, "The USB device is not attached", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val connection = usbManager.openDevice(driver.device)
+        if (connection == null) {
+            requestUsbPermission(usbManager, driver.device) { reconnect() }
+            return
+        }
+        service.reconnect(port, connection)
     }
 
     override fun onResume() {
@@ -1818,6 +1849,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         v.rcChannels?.let { channels -> if (shownRcChannels?.contentEquals(channels) != true) rc_widget.setChannels(channels) }
         shownRcChannels = v.rcChannels
         renderStale(stale)
+        renderConnectButton(flight?.kind, flight?.link)
         val rateAlpha = if (flight?.kind == Flight.Kind.REPLAY) 0.5f else 1f
         if (tlmRate.alpha != rateAlpha) tlmRate.alpha = rateAlpha
 
@@ -2313,6 +2345,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     }
 
     private fun switchToIdleState() {
+        liveButton = LiveButton.NONE
         resetUI()
         menuButton.hide()
         seekBar.visibility = View.GONE
@@ -2343,13 +2376,39 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private fun switchToConnectedState() {
         replayButton.visibility = View.GONE
         menuButton.show()
-        connectButton.text = getString(R.string.disconnect)
+        liveButton = LiveButton.PRESSED  // set up anew below
+        val state = dataService?.operation?.read { f, _ -> f?.kind to f?.link }
+        renderConnectButton(state?.first, state?.second)
+    }
+
+    /**
+     * A live flight's button, set from the flight's state on every redraw: Reconnect while the
+     * link is lost and the user can connect it again (USB), Disconnect otherwise.
+     */
+    private fun renderConnectButton(kind: Flight.Kind?, link: LinkStatus?) {
+        if (liveButton == LiveButton.NONE || kind != Flight.Kind.LIVE) return
+        val lost = link == LinkStatus.LOST || link == LinkStatus.FAILED
+        val wanted = if (lost && dataService?.canReconnectByHand() == true) LiveButton.RECONNECT else LiveButton.DISCONNECT
+        if (wanted == liveButton) return
+        liveButton = wanted
         connectButton.isEnabled = true
-        connectButton.setOnClickListener {
-            connectButton.isEnabled = false
-            connectButton.text = getString(R.string.disconnecting)
-            lastConnectionType = CONNTYPE_NONE; //reset last connection type to skip reconnection
-            dataService?.disconnect()
+        if (wanted == LiveButton.RECONNECT) {
+            connectButton.text = getString(R.string.reconnect)
+            connectButton.setOnClickListener {
+                connectButton.isEnabled = false
+                connectButton.text = getString(R.string.reconnecting)
+                liveButton = LiveButton.PRESSED
+                reconnect()
+            }
+        } else {
+            connectButton.text = getString(R.string.disconnect)
+            connectButton.setOnClickListener {
+                connectButton.isEnabled = false
+                connectButton.text = getString(R.string.disconnecting)
+                liveButton = LiveButton.PRESSED
+                lastConnectionType = CONNTYPE_NONE; //reset last connection type to skip reconnection
+                dataService?.disconnect()
+            }
         }
     }
 

@@ -25,4 +25,9 @@ sealed class Event {
 sealed class Command {
     /** Connect again to the link that was lost. */
     object Reconnect : Command()
+    /**
+     * End the live flight: its link has been lost for too long. Whoever ends it checks first that
+     * it is still lost ([crazydude.com.telemetry.operation.monitors.LinkMonitor.lostTooLong]).
+     */
+    object EndLostFlight : Command()
 }

@@ -5,6 +5,7 @@
     <string name="reconnecting">Reconnecting…</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
+    <string name="reconnect">Reconnect</string>
     <string name="disconnecting">Disconnecting…</string>
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>

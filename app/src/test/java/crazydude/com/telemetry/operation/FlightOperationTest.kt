@@ -140,6 +140,41 @@ class FlightOperationTest {
     }
 
     @Test
+    fun theLostTimeIsKeptThroughFailuresAndClearedByAConnection() {
+        val op = FlightOperation(emptyList(), emptyList()) { now }
+        op.openFlight(Flight.Kind.LIVE)
+        fun lostSince() = op.read { flight, _ -> flight!!.lostSinceMs }
+        assertEquals(Long.MIN_VALUE, lostSince())
+        now = 5_000
+        op.submit(Sample.Link(LinkStatus.LOST))
+        assertEquals(5_000L, lostSince())
+        now = 9_000
+        op.submit(Sample.Link(LinkStatus.FAILED))
+        now = 12_000
+        op.submit(Sample.Link(LinkStatus.LOST))
+        assertEquals(5_000L, lostSince())
+        op.submit(Sample.Link(LinkStatus.CONNECTED))
+        assertEquals(Long.MIN_VALUE, lostSince())
+    }
+
+    @Test
+    fun aFlightIsClosedOnlyIfTheConditionHoldsAtThatTime() {
+        val m = Recorder(ArrayList(), "m")
+        val op = FlightOperation(emptyList(), listOf(m)) { now }
+        assertFalse(op.closeFlightIf { _, _ -> true })  // no flight
+        op.openFlight(Flight.Kind.LIVE)
+        assertFalse(op.closeFlightIf { _, _ -> false })
+        assertEquals(Flight.Kind.LIVE, op.read { flight, _ -> flight?.kind })
+        assertEquals(1, m.changed)
+        now = 7_000
+        var seenNow = 0L
+        assertTrue(op.closeFlightIf { _, nowMs -> seenNow = nowMs; true })
+        assertEquals(7_000L, seenNow)
+        assertNull(op.read { flight, _ -> flight })
+        assertEquals(2, m.changed)
+    }
+
+    @Test
     fun linkProtocolTerrainTrafficAndPlansAreApplied() {
         val op = FlightOperation(emptyList(), emptyList()) { now }
         op.openFlight(Flight.Kind.LIVE)
