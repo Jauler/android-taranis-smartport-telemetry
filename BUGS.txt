@@ -30,3 +30,75 @@ Suggested fix:
   Read only the header for the description (a TerrainPack.readDescription()
   that does not load the layer indexes), and open the pack for the monitor on
   its worker thread, publishing it to the UI thread when it is ready.
+
+
+2. A lost USB link comes back only by hand
+------------------------------------------
+
+Area: USB serial connection (the radio's USB-VCP telemetry mirror, the ELRS
+      sniffer receiver)
+Files: protocol/pollers/UsbDataPoller.kt, service/DataService.kt,
+       operation/FlightOperation.kt, ui/MapsActivity.kt
+
+What happens:
+  While the USB link is lost, the button offers Reconnect: it opens the same
+  device (same vendor and product id) again, and the flight goes on with its
+  .tlm appended. A flight whose link stays lost for an hour ends, as with
+  Disconnect. What is still missing:
+
+  - The app's own errors drop the link. The USB library reads on its own
+    thread and calls onNewData() for each batch. Everything behind it runs on
+    that thread, inside the library's catch-all: the raw log write, the
+    protocol decoding, and FlightOperation.submit(), which runs every
+    processor and monitor (track, freshness, zones, traffic, vectoring)
+    synchronously. Any exception there (a bug in a decoder or a monitor, a
+    full storage) stops the reader, and the link is LOST although the device
+    is fine.
+  - Plugging the cable back in does nothing by itself: the manifest asks for
+    USB_DEVICE_ATTACHED, but MapsActivity ignores the intent (no
+    onNewIntent()). The USB_DEVICE_DETACHED filter never fires at all: it is
+    a broadcast, not an activity intent. A device that comes back is a new
+    USB device, and the app needs the USB permission again unless "Always
+    open" was ticked for it.
+  - Nothing retries on its own: the pilot has to look at the phone and tap
+    Reconnect.
+
+Effect:
+  A cable pulled for a second, a full storage or one bug in any monitor stops
+  the telemetry until someone taps Reconnect. The pilot hears one
+  "disconnected" sound and then silence (until "No position" after 30 s, if
+  vectoring is on).
+
+Suggested fix (options, roughly in order):
+  A. Keep the app's own errors from dropping the link. Write the raw log in
+     its own try: on failure close the log, keep the telemetry, warn once
+     ("Log stopped"). Run each processor and monitor in
+     FlightOperation.submit() in its own try, so that one cannot stop the
+     others or the link (this protects Bluetooth and replay too). Do not hide
+     the bugs: a toast once per flight ("Internal error in ...") and the stack
+     trace in the log; debug builds could write it to the FileLogger file,
+     which nothing writes to now ("Copy debug info" is always empty).
+  C2. The cable plugged back in: handle USB_DEVICE_ATTACHED in
+     MapsActivity.onNewIntent() as a tap on Reconnect (with "Always open"
+     ticked Android grants the permission without asking, otherwise one tap
+     on its prompt).
+  C3. Retries in the background while the link is lost: look for the device
+     every few seconds and reopen it. This covers the app's own errors
+     without a prompt, as the permission is still valid while the device
+     stays. The hour limit still ends the flight.
+  D. What the pilot hears while the link is lost: a reminder ("Telemetry
+     lost") every so often, and the connected sound when it comes back.
+
+  Also check:
+  - The sniffer receiver: if it comes back from a power cut on its default
+    UID it follows another pilot. The app keeps the UID it last applied
+    (PreferenceManager.setAppliedBindingUid()) and could apply it again.
+    Check what the sniffer firmware does first.
+  - The radio: with EdgeTX's USB mode set to "Ask", it asks again at every
+    plug-in, and no serial device appears until Serial is picked. Setting
+    USB mode to Serial on the radio avoids that.
+
+  Testing: A with unit tests and the debug link (its drop and reconnect
+  commands fake a lost link, but not the USB layer; "lostlimit" shortens the
+  hour). C2 and C3 need a USB serial device on the phone (the radio or the
+  sniffer receiver) with adb over Wi-Fi.
