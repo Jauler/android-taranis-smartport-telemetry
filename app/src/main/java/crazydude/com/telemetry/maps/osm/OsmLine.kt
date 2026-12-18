@@ -14,7 +14,7 @@ class OsmLine(private val mapView: MapView) : MapLine() {
     }
 
     /** Makes the line heavier than the ordinary ones, with round ends. */
-    fun emphasize() {
+    override fun emphasize() {
         line.outlinePaint.strokeWidth = line.outlinePaint.strokeWidth * 1.8f
         line.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
     }

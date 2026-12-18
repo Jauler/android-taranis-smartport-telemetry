@@ -125,8 +125,64 @@
 
         <Preference
                 android:title="Manage flight plans"
-                android:summary="View, toggle, or delete imported flight plans"
+                android:summary="View, toggle, delete, or make active the imported flight plans"
                 android:key="manage_flight_plans"/>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="Vectoring">
+
+        <SwitchPreference
+                android:title="Vectoring"
+                android:summary="Guide the pilot along the active flight plan, once the aircraft reports it is armed (live flights only)"
+                android:defaultValue="false"
+                android:key="vectoring_enabled"/>
+
+        <Preference
+                android:title="Active flight plan"
+                android:key="vectoring_active_plan"/>
+
+        <SwitchPreference
+                android:title="Spoken cues"
+                android:summary="Say the headings and announcements; off: shown on the map only"
+                android:defaultValue="true"
+                android:key="vectoring_tts"
+                android:dependency="vectoring_enabled"/>
+
+        <Preference
+                android:title="Push distance"
+                android:key="vectoring_push_m"
+                android:dependency="vectoring_enabled"/>
+
+        <Preference
+                android:title="Reversal distance"
+                android:key="vectoring_reversal_m"
+                android:dependency="vectoring_enabled"/>
+
+        <Preference
+                android:title="Reversal time"
+                android:key="vectoring_reversal_s"
+                android:dependency="vectoring_enabled"/>
+
+        <Preference
+                android:title="Search window"
+                android:key="vectoring_window_m"
+                android:dependency="vectoring_enabled"/>
+
+        <Preference
+                android:title="Jump margin"
+                android:key="vectoring_jump_margin_m"
+                android:dependency="vectoring_enabled"/>
+
+        <Preference
+                android:title="Reassurance period"
+                android:key="vectoring_reassurance_s"
+                android:dependency="vectoring_enabled"/>
+
+        <Preference
+                android:title="No-position time"
+                android:key="vectoring_no_position_s"
+                android:dependency="vectoring_enabled"/>
 
     </PreferenceCategory>
 

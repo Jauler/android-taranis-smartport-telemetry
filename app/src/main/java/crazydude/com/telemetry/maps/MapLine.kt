@@ -12,6 +12,9 @@ abstract class MapLine {
     abstract val size: Int
     abstract var color: Int
 
+    /** Makes the line heavier than the ordinary ones. */
+    open fun emphasize() {}
+
     private var lastLat = 0.0
     private var lastLon = 0.0
 

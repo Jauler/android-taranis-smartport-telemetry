@@ -2,6 +2,7 @@ package crazydude.com.telemetry.output
 
 import crazydude.com.telemetry.operation.Event
 import crazydude.com.telemetry.operation.TestData
+import crazydude.com.telemetry.vectoring.VectorCue
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.util.Locale
@@ -49,5 +50,45 @@ class AlertsTest {
         assertEquals("Aerodrome zone, Alytus, within 10 kilometers, from surface to 2500 feet above sea level", Alerts.spokenZoneWarning(alytus))
         assertEquals("ATZ 10 km: Alytus (EYAL), SFC - 2500ft AMSL", Alerts.shortZoneWarning(alytus))
     }
-}
 
+    @Test
+    fun vectoringCues() {
+        // the numbers do not follow the phone's language
+        Locale.setDefault(Locale("lt", "LT"))
+        assertEquals("Heading zero four five", Alerts.spokenVector(VectorCue.Heading(45, null)))
+        assertEquals("Heading two seven zero, route 400 meters", Alerts.spokenVector(VectorCue.Heading(270, 412)))
+        assertEquals("On route, heading three six zero, 2.1 kilometers", Alerts.spokenVector(VectorCue.Reassurance(360, null, 2080)))
+        assertEquals("Heading zero four five, route 400 meters, 12 kilometers", Alerts.spokenVector(VectorCue.Reassurance(45, 400, 12_300)))
+        assertEquals("Armed, following River run", Alerts.spokenVector(VectorCue.Armed("River run")))
+        assertEquals("Returning along route, 950 meters", Alerts.spokenVector(VectorCue.Returning(940)))
+        assertEquals("Returning along route, 1.0 kilometers", Alerts.spokenVector(VectorCue.Returning(960)))
+        assertEquals("Resuming route", Alerts.spokenVector(VectorCue.Resuming(3000)))
+        assertEquals("Route complete", Alerts.spokenVector(VectorCue.RouteComplete))
+        assertEquals("No position", Alerts.spokenVector(VectorCue.NoPosition))
+    }
+
+    @Test
+    fun vectoringTellsTheLineOfSightRoundedUp() {
+        Locale.setDefault(Locale("lt", "LT"))
+        assertEquals("Heading zero four five, line of sight 130 meters", Alerts.spokenVector(VectorCue.Heading(45, null, 121)))
+        assertEquals("Heading zero four five, line of sight 120 meters", Alerts.spokenVector(VectorCue.Heading(45, null, 120)))
+        assertEquals("Heading two seven zero, route 400 meters, line of sight 0 meters", Alerts.spokenVector(VectorCue.Heading(270, 412, -3)))
+        assertEquals("Heading zero four five, line of sight minus 20 meters", Alerts.spokenVector(VectorCue.Heading(45, null, -27)))
+        assertEquals("On route, heading three six zero, 2.1 kilometers, line of sight 1250 meters",
+            Alerts.spokenVector(VectorCue.Reassurance(360, null, 2080, 1241)))
+        // not in the toasts: the map has its own readout of it
+        assertEquals("HDG 045°", Alerts.shortVector(VectorCue.Heading(45, null, 121)))
+        assertEquals("On route · HDG 045° · 2.1 km", Alerts.shortVector(VectorCue.Reassurance(45, null, 2080, -27)))
+    }
+
+    @Test
+    fun vectoringToasts() {
+        Locale.setDefault(Locale("lt", "LT"))
+        assertEquals("HDG 045°", Alerts.shortVector(VectorCue.Heading(45, null)))
+        assertEquals("HDG 270° · route 400 m", Alerts.shortVector(VectorCue.Heading(270, 412)))
+        assertEquals("On route · HDG 045° · 2.1 km", Alerts.shortVector(VectorCue.Reassurance(45, null, 2080)))
+        assertEquals("Armed · River run", Alerts.shortVector(VectorCue.Armed("River run")))
+        assertEquals("Returning · 2.1 km", Alerts.shortVector(VectorCue.Returning(2080)))
+        assertEquals("Route start", Alerts.shortVector(VectorCue.RouteStart))
+    }
+}

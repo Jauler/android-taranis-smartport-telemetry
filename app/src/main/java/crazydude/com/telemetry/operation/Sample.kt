@@ -4,6 +4,7 @@ import crazydude.com.telemetry.manager.FlightPlanManager
 import crazydude.com.telemetry.manager.TerrainMonitor
 import crazydude.com.telemetry.maps.Position
 import crazydude.com.telemetry.protocol.decoder.DataDecoder
+import crazydude.com.telemetry.vectoring.VectoringConfig
 
 /**
  * What Ingestion hands to the [FlightOperation]: typed, and whole. A telemetry frame arrives as
@@ -46,6 +47,9 @@ sealed class Sample {
 
     /** Once a second, so that monitors notice what does not arrive. */
     data class Heartbeat(val nowMs: Long) : Sample()
+
+    /** The vectoring settings, and the active plan. */
+    data class Vectoring(val config: VectoringConfig) : Sample()
 }
 
 enum class LinkStatus {
