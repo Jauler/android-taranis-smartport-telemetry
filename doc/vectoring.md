@@ -209,8 +209,10 @@ A `FlightOperation.Monitor`, like `ZoneMonitor`.
     from the line it doesn't say "On route": "Heading zero four five, route 400 meters,
     2.1 kilometers".
   - The line of sight ends the heading cues and the reassurance, rounded up to 10 m:
-    "Heading zero four five, line of sight 130 meters"; below the reference, "line of sight
-    minus 20 meters".
+    "Heading zero four five, arlos 130". "arlos" is RLOS (radio line of sight) written so
+    that TTS reads it as one word: written "RLOS" or "rlos", it is spelled out letter by
+    letter, which takes longer than "line of sight". It is always in metres, so the unit is
+    left out. Below the reference: "arlos minus 20".
   - "Armed, following <plan name>".
   - "Returning along route, 2.1 kilometers", "Resuming route", "Route complete",
     "Route start", "No position".
@@ -221,11 +223,12 @@ A `FlightOperation.Monitor`, like `ZoneMonitor`.
   `HDG 270° · route 400 m`, `Armed · <plan name>`, `Returning · 2.1 km`, `Resuming route`,
   `Route complete`, `Route start`, `No position`. The toasts leave the line of sight out:
   the map has its own min-LOS readout.
-- **Priority:**
-  - Zone and traffic warnings come first.
-  - When TTS is busy, a heading cue is dropped. The next change or repeat of the heading,
-    or the reassurance, tells it again.
-  - Announcements of a change (armed, direction, end, no position) are queued.
+- **Order:** everything is queued and said in the order it comes, warnings and vectoring
+  alike, and nothing is dropped. A heading that comes while something else is being said
+  follows it: the heading right after "Armed" or "Returning" is the one the pilot needs
+  most. Cues would fall behind only if they came faster than they are said (a heading
+  takes about 3–3.5 s, 4–5 s with the distance to the line); with a position every few
+  seconds they keep up.
 
 ### The active plan
 

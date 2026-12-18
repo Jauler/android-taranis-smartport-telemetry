@@ -155,6 +155,10 @@ class RouteTracker(val planId: String, val planName: String, private val geometr
         val g = guidance ?: return emptyList()
         if (nowMs - lastCueMs < settings.reassuranceMs) return emptyList()
         lastCueMs = nowMs
+        // it says the heading: not to be said again right after
+        lastSpokenHeading = g.headingDeg
+        lastHeadingCueMs = nowMs
+        offTargetFixes = 0
         return listOf(VectorCue.Reassurance(g.headingDeg, farFromLine(g.offLineM), g.leftM.roundToInt()))
     }
 

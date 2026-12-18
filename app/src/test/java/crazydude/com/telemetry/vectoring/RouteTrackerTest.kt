@@ -119,6 +119,30 @@ class RouteTrackerTest {
     }
 
     @Test
+    fun theReassuranceSaysTheHeadingSoItIsNotRepeatedRightAfter() {
+        // flying alongside the line, 120 m off it: 22° off the target, so the heading is repeated every 2 fixes
+        val sim = Sim(north5km)
+        sim.at(120.0, 0.0)
+        sim.fix(0.0)
+        sim.arm()
+        repeat(10) {
+            sim.pass(20_000)
+            sim.north += 500
+            sim.fix(0.0)
+        }
+        assertTrue(sim.of<VectorCue.Reassurance>().isNotEmpty())
+        sim.cues.zipWithNext().forEach { (a, b) ->
+            val (t1, first) = a
+            val (t2, second) = b
+            if (first is VectorCue.Reassurance && second is VectorCue.Heading) {
+                // repeated 2 fixes later is the nag; at the very next fix it is the same thing said twice
+                assertTrue("the heading said again ${(t2 - t1) / 1000} s after the reassurance",
+                    second.headingDeg != first.headingDeg || t2 - t1 >= 20_000)
+            }
+        }
+    }
+
+    @Test
     fun onTheLineOnlyTheReassuranceIsSaid() {
         val sim = Sim(north5km)
         sim.fix()

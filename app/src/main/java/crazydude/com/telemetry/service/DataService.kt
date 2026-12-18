@@ -445,6 +445,7 @@ class DataService : Service() {
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd drop
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd reconnect
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd disconnect
+     *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd say --es text "Heading zero four five"
      *
      * connect starts the log from its beginning, or from --ei from <percent>; drop loses the link
      * like a radio going out of range (the flight goes on), reconnect continues where drop left
@@ -473,6 +474,8 @@ class DataService : Service() {
                 dataPoller = FileDataPoller(assembler, file, debugPosition, debugDurationMs)
             }
             "disconnect" -> disconnect()
+            // speaks the text as the alerts do, to try out how a wording sounds
+            "say" -> intent.getStringExtra("text")?.let { text -> alertsExecutor.execute { alerts.say(text) } }
         }
     }
 

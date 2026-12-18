@@ -70,11 +70,11 @@ class AlertsTest {
     @Test
     fun vectoringTellsTheLineOfSightRoundedUp() {
         Locale.setDefault(Locale("lt", "LT"))
-        assertEquals("Heading zero four five, line of sight 130 meters", Alerts.spokenVector(VectorCue.Heading(45, null, 121)))
-        assertEquals("Heading zero four five, line of sight 120 meters", Alerts.spokenVector(VectorCue.Heading(45, null, 120)))
-        assertEquals("Heading two seven zero, route 400 meters, line of sight 0 meters", Alerts.spokenVector(VectorCue.Heading(270, 412, -3)))
-        assertEquals("Heading zero four five, line of sight minus 20 meters", Alerts.spokenVector(VectorCue.Heading(45, null, -27)))
-        assertEquals("On route, heading three six zero, 2.1 kilometers, line of sight 1250 meters",
+        assertEquals("Heading zero four five, arlos 130", Alerts.spokenVector(VectorCue.Heading(45, null, 121)))
+        assertEquals("Heading zero four five, arlos 120", Alerts.spokenVector(VectorCue.Heading(45, null, 120)))
+        assertEquals("Heading two seven zero, route 400 meters, arlos 0", Alerts.spokenVector(VectorCue.Heading(270, 412, -3)))
+        assertEquals("Heading zero four five, arlos minus 20", Alerts.spokenVector(VectorCue.Heading(45, null, -27)))
+        assertEquals("On route, heading three six zero, 2.1 kilometers, arlos 1250",
             Alerts.spokenVector(VectorCue.Reassurance(360, null, 2080, 1241)))
         // not in the toasts: the map has its own readout of it
         assertEquals("HDG 045°", Alerts.shortVector(VectorCue.Heading(45, null, 121)))

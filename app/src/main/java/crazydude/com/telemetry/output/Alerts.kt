@@ -18,10 +18,11 @@ import crazydude.com.telemetry.vectoring.VectorCue
  * (if voice messages are on in the settings), spoken traffic warnings, spoken zone warnings and
  * vectoring (if on in the settings).
  *
- * Warnings come first: a vectoring heading is not said while anything else is being said (the
- * next one comes soon enough); the other vectoring announcements wait their turn.
+ * Everything is said in the order it comes, and nothing is dropped: a vectoring heading that
+ * comes while something else is being said follows it (a heading lost behind an announcement
+ * left the pilot without one for half a minute).
  *
- * Debug builds log what is said, when it starts and ends, and what is skipped (tag "Alerts").
+ * Debug builds log what is said, and when it starts and ends (tag "Alerts").
  */
 class Alerts(context: Context, private val preferenceManager: PreferenceManager) {
 
@@ -60,18 +61,14 @@ class Alerts(context: Context, private val preferenceManager: PreferenceManager)
                 say(spokenZoneWarning(event.zone), "zone_warning_${event.zone.id}")
             }
             is Event.Vector -> if (ttsReady && preferenceManager.isVectoringTtsEnabled()) {
-                val heading = event.cue is VectorCue.Heading || event.cue is VectorCue.Reassurance
-                if (!heading || !tts.isSpeaking) {
-                    say(spokenVector(event.cue), "vector")
-                } else if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "skip, busy: ${spokenVector(event.cue)}")
-                }
+                say(spokenVector(event.cue), "vector")
             }
             is Event.ProtocolDetected -> {}
         }
     }
 
-    private fun say(text: String, id: String) {
+    /** Says [text] after whatever is being said (debug builds try out wordings with it). */
+    fun say(text: String, id: String = "say") {
         val utterance = "$id#${++utterances}"
         if (BuildConfig.DEBUG) Log.d(TAG, "queue $utterance: $text")
         tts.speak(text, TextToSpeech.QUEUE_ADD, null, utterance)
@@ -157,11 +154,15 @@ class Alerts(context: Context, private val preferenceManager: PreferenceManager)
         /** Up to the next 10 m: it is the least altitude to fly at. */
         private fun lineOfSightTens(m: Int): Int = Math.ceil(m / 10.0).toInt() * 10
 
-        /** ", line of sight 130 meters"; nothing if not known. */
+        /**
+         * ", arlos 130": RLOS (radio line of sight) written to be read as one word, not spelled
+         * out letter by letter; always metres, so without a unit, to keep it short. Nothing if
+         * not known.
+         */
         private fun spokenLineOfSight(m: Int?): String {
             if (m == null) return ""
             val tens = lineOfSightTens(m)
-            return ", line of sight ${if (tens < 0) "minus ${-tens}" else "$tens"} meters"
+            return ", arlos ${if (tens < 0) "minus ${-tens}" else "$tens"}"
         }
 
         /** Below a kilometre to 50 m; below 10 km to 100 m. */
