@@ -1,6 +1,7 @@
 package crazydude.com.telemetry.ui
 
 import crazydude.com.telemetry.ingestion.ReplaySession
+import crazydude.com.telemetry.logger.LogFiles
 import crazydude.com.telemetry.operation.Aircraft
 import crazydude.com.telemetry.operation.EnvironmentSnapshot
 import crazydude.com.telemetry.operation.Event
@@ -2476,7 +2477,9 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
 
         val currentFileName = replayFileString ?: "";
         val editText = EditText(this)
-        editText.setText(currentFileName)
+        // the log keeps its extension: only the name is edited
+        editText.setText(LogFiles.baseName(currentFileName))
+        editText.setSelection(editText.text.length)
 
         this.showDialog( AlertDialog.Builder(this)
         .setTitle("Rename Log")
@@ -2491,22 +2494,22 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         }.create())
     }
 
-    private fun renameLog(currentFileName: String, newFileName: String) {
-        val currentFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), currentFileName)
-        val newFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), newFileName)
-
-        if (currentFile.renameTo(newFile)) {
-            Toast.makeText(this, "Log renamed successfully.", Toast.LENGTH_SHORT).show()
-
-            val csvCurrentFileName = replaceExtension( currentFileName, ".csv")
-            val csvNewFileName = replaceExtension( newFileName, ".csv")
-            val csvCurrentFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), csvCurrentFileName)
-            val csvNewFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), csvNewFileName)
-            csvCurrentFile.renameTo(csvNewFile)
-
-            replayFileString = newFileName;
-        } else {
-            Toast.makeText(this, "Failed to rename log.", Toast.LENGTH_SHORT).show()
+    private fun renameLog(currentFileName: String, typedName: String) {
+        val dir = Environment.getExternalStoragePublicDirectory("TelemetryLogs")
+        when (val rename = LogFiles.rename(currentFileName, typedName) { File(dir, it).exists() }) {
+            is LogFiles.Rename.Refused -> Toast.makeText(this, rename.reason, Toast.LENGTH_SHORT).show()
+            is LogFiles.Rename.To -> {
+                val newFile = File(dir, rename.log)
+                if (File(dir, currentFileName).renameTo(newFile)) {
+                    val csv = File(dir, LogFiles.csvOf(currentFileName))
+                    if (csv.exists()) csv.renameTo(File(dir, rename.csv))
+                    replayFileString = rename.log
+                    dataService?.replay?.let { if (it.file.name == currentFileName) it.file = newFile }
+                    Toast.makeText(this, "Log renamed to ${rename.log}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Failed to rename log.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -2533,7 +2536,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         if (currentFile.delete()) {
             Toast.makeText(this, "Log deleted successfully.", Toast.LENGTH_SHORT).show()
 
-            val csvFileName = replaceExtension( fileName, ".csv")
+            val csvFileName = LogFiles.csvOf(fileName)
             val currentFileCSV = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), csvFileName)
             currentFileCSV.delete();
 
@@ -2560,14 +2563,9 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         }.start()
     }
 
-    fun replaceExtension(fileName: String, newExtension : String): String {
-        val extensionSeparatorIndex = fileName.lastIndexOf(".")
-        if (extensionSeparatorIndex != -1) {
-            val nameWithoutExtension = fileName.substring(0, extensionSeparatorIndex)
-            return nameWithoutExtension + newExtension
-        }
-        return fileName
-    }
+    /** Never [fileName] itself: an export must not replace the log it is made from. */
+    fun replaceExtension(fileName: String, newExtension : String): String =
+        LogFiles.withExtension(fileName, newExtension)
 
     fun showExportGPXDialog() {
         dataService?.replay?.pause()
