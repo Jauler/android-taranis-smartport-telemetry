@@ -10,12 +10,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.*
+import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -47,6 +49,7 @@ import crazydude.com.telemetry.operation.processors.TerrainProcessor
 import crazydude.com.telemetry.operation.processors.TrackProcessor
 import crazydude.com.telemetry.output.Alerts
 import crazydude.com.telemetry.output.CsvRecorder
+import crazydude.com.telemetry.protocol.decoder.DataDecoder
 import crazydude.com.telemetry.protocol.pollers.BluetoothDataPoller
 import crazydude.com.telemetry.protocol.pollers.BluetoothLeDataPoller
 import crazydude.com.telemetry.protocol.pollers.DataPoller
@@ -93,8 +96,15 @@ class DataService : Service() {
     private var dataPoller: DataPoller? = null
     private var linkKind = LinkKind.NONE
     private var lastDevice: BluetoothDevice? = null
+    /** The USB device of the live flight, to find it again after the link was lost. */
+    private var usbDevice: UsbDeviceId? = null
+    /** How long a live flight whose link is lost is kept; debug builds can shorten it. */
+    private var lostFlightLimitMs = LinkMonitor.LOST_FLIGHT_LIMIT_MS
+    /** The connection of [dataPoller]: only its link callbacks count. */
     @Volatile
-    private var userDisconnect = false
+    private var current: Connection? = null
+    /** The live flight's .tlm, continued when its link is found again. */
+    private var liveLog: File? = null
     @Volatile
     private var connectedOnce = false
     /** A screen shows the terrain readouts. */
@@ -120,17 +130,14 @@ class DataService : Service() {
         }
 
         override fun onDisconnected() {
+            current = null
             dataPoller = null
-            if (userDisconnect) {
-                operation.submit(Sample.Link(LinkStatus.DISCONNECTED))
-                endLiveFlight()
-            } else {
-                // the flight goes on: only the user ends it
-                operation.submit(Sample.Link(LinkStatus.LOST))
-            }
+            // the flight goes on: only the user ends it (or a link lost for too long)
+            operation.submit(Sample.Link(LinkStatus.LOST))
         }
 
         override fun onConnectionFailed() {
+            current = null
             dataPoller = null
             operation.submit(Sample.Link(LinkStatus.FAILED))
             // a first connection that never came up is no flight; a failed reconnection is
@@ -139,6 +146,35 @@ class DataService : Service() {
 
         override fun onProtocolDetected(name: String) = operation.submit(Sample.Protocol(name))
     }, restarts = false)
+
+    /**
+     * What one connection reports. Its telemetry goes to the assembler; its link callbacks count
+     * only while it is the [current] connection: one closed or replaced may still report.
+     */
+    private inner class Connection : DataDecoder.Listener by assembler {
+        override fun onConnected() {
+            if (current === this) assembler.onConnected()
+        }
+
+        override fun onDisconnected() {
+            if (current === this) assembler.onDisconnected()
+        }
+
+        override fun onConnectionFailed() {
+            if (current === this) assembler.onConnectionFailed()
+        }
+    }
+
+    /** A new connection: from now on what it reports counts, what the previous one reports not. */
+    private fun newConnection(): Connection = Connection().also { current = it }
+
+    /** Closes the connection, if any, without hearing from it again. */
+    private fun closeConnection() {
+        val poller = dataPoller
+        current = null
+        dataPoller = null
+        poller?.disconnect()
+    }
 
     private val terrainListener = object : TerrainMonitor.Listener {
         override fun onTerrainState(state: TerrainMonitor.State) = operation.submit(Sample.Terrain(state))
@@ -165,7 +201,7 @@ class DataService : Service() {
         operation = FlightOperation(
             listOf(TrackProcessor(), FreshnessProcessor(), TerrainProcessor(terrainMonitor, uiExecutor)),
             listOf(
-                LinkMonitor { canReconnect() },
+                LinkMonitor({ lostFlightLimitMs }) { canReconnect() },
                 AircraftMonitor({ preferenceManager.getFr24WarningDistanceM() }, { preferenceManager.getFr24WarningAltCeilingM() }),
                 ZoneMonitor(),
                 VectoringMonitor()
@@ -315,6 +351,7 @@ class DataService : Service() {
                 if (dataPoller != null || !isConnected()) return
                 connect(device, linkKind == LinkKind.BLE, newSession = false)
             }
+            is Command.EndLostFlight -> endLostFlight()
         }
     }
 
@@ -325,18 +362,38 @@ class DataService : Service() {
         closeReplay()
         operation.openFlight(Flight.Kind.LIVE)
         connectedOnce = false
-        userDisconnect = false
         startCsv()
         liveFlight = true
         updateTerrain()
     }
 
     private fun endLiveFlight() {
+        operation.closeFlight()
+        afterLiveFlight()
+    }
+
+    /** What a live flight had open, closed once the flight is over. */
+    private fun afterLiveFlight() {
         csv?.close()
         csv = null
-        operation.closeFlight()
         liveFlight = false
         updateTerrain()
+    }
+
+    /**
+     * Ends the live flight whose link has been lost for too long, as a disconnect would. Asked by
+     * the link monitor, and checked again here before anything is cleared: nothing is done unless
+     * no connection is being made, and the flight is still lost (checked as it is closed, so that
+     * no reconnection can come in between).
+     */
+    private fun endLostFlight(): Boolean {
+        if (dataPoller != null) return false
+        val limitMs = lostFlightLimitMs
+        val ended = operation.closeFlightIf { flight, nowMs -> LinkMonitor.lostTooLong(flight, nowMs, limitMs) }
+        if (!ended) return false
+        afterLiveFlight()
+        operation.submit(Sample.Link(LinkStatus.DISCONNECTED))
+        return true
     }
 
     /**
@@ -345,54 +402,111 @@ class DataService : Service() {
      */
     @TargetApi(Build.VERSION_CODES.JELLY_BEAN_MR2)
     fun connect(device: BluetoothDevice, isBle: Boolean, newSession: Boolean = true) {
+        closeConnection()
         if (newSession) startLiveFlight()
-        userDisconnect = false
         lastDevice = device
         linkKind = if (isBle) LinkKind.BLE else LinkKind.BT
         try {
-            dataPoller?.disconnect()
             val logFile = createLogFile()
             dataPoller = if (!isBle) {
                 val socket = device.createRfcommSocketToServiceRecord(UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
-                BluetoothDataPoller(socket, assembler, logFile)
+                BluetoothDataPoller(socket, newConnection(), logFile)
             } else {
-                BluetoothLeDataPoller(this, device, assembler, logFile)
+                BluetoothLeDataPoller(this, device, newConnection(), logFile)
             }
         } catch (e: IOException) {
             Toast.makeText(this, "Failed to connect to bluetooth", Toast.LENGTH_LONG).show()
         }
     }
 
+    /** Opens the USB serial port; a new flight starts only once it is open. */
     fun connect(serialPort: UsbSerialPort, connection: UsbDeviceConnection) {
+        if (!openUsb(serialPort, connection)) {
+            // nothing was connected: no flight
+            operation.submit(Sample.Link(LinkStatus.FAILED))
+            return
+        }
+        closeConnection()
         startLiveFlight()
         linkKind = LinkKind.USB
-        dataPoller = UsbDataPoller(assembler, serialPort, preferenceManager.getUsbSerialBaudrate(), connection, createLogFile())
+        usbDevice = UsbDeviceId(serialPort.driver.device)
+        dataPoller = UsbDataPoller(newConnection(), serialPort, createLogFile())
     }
 
-    /** The user ends the flight. */
+    /**
+     * Opens the USB serial port of the live flight again after its link was lost: the flight goes
+     * on. If it cannot be opened, the link stays lost.
+     */
+    fun reconnect(serialPort: UsbSerialPort, connection: UsbDeviceConnection) {
+        if (endLostFlight()) {
+            // lost for too long (the heartbeat had not seen it yet): a new flight
+            connect(serialPort, connection)
+            return
+        }
+        if (linkKind != LinkKind.USB || dataPoller != null || !isLost()) {
+            connection.close()
+            return
+        }
+        if (!openUsb(serialPort, connection)) {
+            operation.submit(Sample.Link(LinkStatus.FAILED))
+            return
+        }
+        dataPoller = UsbDataPoller(newConnection(), serialPort, continueLogFile())
+    }
+
+    private fun openUsb(serialPort: UsbSerialPort, connection: UsbDeviceConnection): Boolean =
+        try {
+            UsbDataPoller.openPort(serialPort, connection, preferenceManager.getUsbSerialBaudrate())
+            true
+        } catch (e: IOException) {
+            Log.w(TAG, e.message ?: "Cannot open the USB serial port")
+            false
+        }
+
+    /**
+     * Whether the user can connect the lost link again (the Reconnect button): on USB and the
+     * debug link. Bluetooth reconnects on its own, if at all.
+     */
+    fun canReconnectByHand(): Boolean = linkKind == LinkKind.USB || linkKind == LinkKind.FILE
+
+    /** The USB device to open again, while the live flight's USB link is lost; null otherwise. */
+    fun lostUsbDevice(): UsbDeviceId? = if (linkKind == LinkKind.USB && isLost()) usbDevice else null
+
+    /** Whether the live flight's link is lost (or a reconnection failed since). */
+    private fun isLost(): Boolean = operation.read { flight, _ ->
+        flight?.kind == Flight.Kind.LIVE && (flight.link == LinkStatus.LOST || flight.link == LinkStatus.FAILED)
+    }
+
+    /** The user ends the flight: at once, the connection (if any) is closed after. */
     fun disconnect() {
         if (!isConnected()) return
-        userDisconnect = true
         val poller = dataPoller
-        if (poller != null) {
-            poller.disconnect()  // its onDisconnected ends the flight
-        } else {
-            // the link was lost already
-            operation.submit(Sample.Link(LinkStatus.DISCONNECTED))
-            endLiveFlight()
-        }
+        current = null  // what it still reports is not heard
+        dataPoller = null
+        operation.submit(Sample.Link(LinkStatus.DISCONNECTED))
+        endLiveFlight()
+        poller?.disconnect()
     }
 
     /** Whether a live flight is open (its link may be lost for now). */
     fun isConnected(): Boolean = operation.read { flight, _ -> flight?.kind == Flight.Kind.LIVE }
 
     private fun createLogFile(): OutputStream? {
+        liveLog = null
         if (!preferenceManager.isLoggingEnabled() || !canWriteLogs()) return null
         val dir = Environment.getExternalStoragePublicDirectory("TelemetryLogs")
         dir.mkdirs()
         val file = File(dir, "${SimpleDateFormat("yyyy-MM-dd HH-mm-ss").format(Date())}.tlm")
+        liveLog = file
         // RC channels frames come at the packet rate and would fill most of the log
         return RcFrameThrottle(FileOutputStream(file), preferenceManager.getLogRcChannelsRate())
+    }
+
+    /** The live flight's .tlm goes on after its link was found again: one file for the flight. */
+    private fun continueLogFile(): OutputStream? {
+        val file = liveLog ?: return createLogFile()
+        if (!preferenceManager.isLoggingEnabled() || !canWriteLogs()) return null
+        return RcFrameThrottle(FileOutputStream(file, true), preferenceManager.getLogRcChannelsRate())
     }
 
     private fun startCsv() {
@@ -445,6 +559,7 @@ class DataService : Service() {
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd drop
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd reconnect
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd disconnect
+     *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd lostlimit --ei seconds 60
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd say --es text "Heading zero four five"
      *
      * connect starts the log from its beginning, or from --ei from <percent>; drop loses the link
@@ -457,26 +572,39 @@ class DataService : Service() {
                 val name = intent.getStringExtra("file") ?: return
                 debugFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), name)
                 debugDurationMs = intent.getIntExtra("duration", 120) * 1000L
-                dataPoller?.disconnect()
+                closeConnection()
                 startLiveFlight()
                 linkKind = LinkKind.FILE
                 val from = debugFile!!.length() * intent.getIntExtra("from", 0) / 100
-                dataPoller = FileDataPoller(assembler, debugFile!!, from, debugDurationMs)
+                dataPoller = FileDataPoller(newConnection(), debugFile!!, from, debugDurationMs)
             }
             "drop" -> {
                 val poller = dataPoller as? FileDataPoller ?: return
                 debugPosition = poller.position
                 poller.disconnect()
             }
-            "reconnect" -> {
-                val file = debugFile ?: return
-                if (dataPoller != null || !isConnected()) return
-                dataPoller = FileDataPoller(assembler, file, debugPosition, debugDurationMs)
-            }
+            "reconnect" -> reconnectDebugLink()
             "disconnect" -> disconnect()
+            // how long a lost flight is kept, to try out its end without waiting an hour
+            "lostlimit" -> lostFlightLimitMs = intent.getIntExtra("seconds", 3600) * 1000L
             // speaks the text as the alerts do, to try out how a wording sounds
             "say" -> intent.getStringExtra("text")?.let { text -> alertsExecutor.execute { alerts.say(text) } }
         }
+    }
+
+    /** The debug link continues where it was dropped (debug builds: the Reconnect button too). */
+    fun reconnectDebugLink() {
+        val file = debugFile ?: return
+        if (endLostFlight()) return  // lost for too long
+        if (linkKind != LinkKind.FILE || dataPoller != null || !isLost()) return
+        dataPoller = FileDataPoller(newConnection(), file, debugPosition, debugDurationMs)
+    }
+
+    /** A USB device as it is found again: by its vendor and product. */
+    data class UsbDeviceId(val vendorId: Int, val productId: Int) {
+        constructor(device: UsbDevice) : this(device.vendorId, device.productId)
+
+        fun matches(device: UsbDevice) = device.vendorId == vendorId && device.productId == productId
     }
 
     inner class DataBinder : Binder() {
@@ -491,9 +619,7 @@ class DataService : Service() {
         preferenceManager.unregisterListener(settingsListener)
         debugReceiver?.let { unregisterReceiver(it) }
         debugReceiver = null
-        userDisconnect = true
-        dataPoller?.disconnect()
-        dataPoller = null
+        closeConnection()
         csv?.close()
         replay?.close()
         fr24.stop()
@@ -509,6 +635,7 @@ class DataService : Service() {
     }
 
     companion object {
+        private const val TAG = "DataService"
         const val DEBUG_ACTION = "jauler.telemetry.debug.LINK"
         const val ACTION_STOP = "jauler.telemetry.STOP"
         /** Sent when the user stopped everything from the notification. */

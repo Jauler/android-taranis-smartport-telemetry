@@ -33,7 +33,8 @@ class CrsfProtocol : Protocol {
         private const val MAX_BUFFER_FILL_LIMIT = 128
         private const val MIN_BUFFER_FILL_LEVEL_BEFORE_LOOKING_FOR_VALID_PACKETS = 20 //arbitrary number which is probably bigger than most packets
         private const val MAX_PAYLOAD_SIZE = 62
-        private const val MIN_PAYLOAD_SIZE = 5
+        // the length byte: type, payload and CRC; 4 for the vario (and airspeed) frames
+        private const val MIN_PAYLOAD_SIZE = 4
 
         //packet length + 1 byte crc
         private const val MIN_FLIGHT_MODE_PACKET_LEN = 4

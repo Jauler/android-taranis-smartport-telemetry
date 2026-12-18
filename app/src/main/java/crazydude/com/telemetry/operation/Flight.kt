@@ -36,6 +36,11 @@ class Flight(val kind: Kind, val startedAtMs: Long) {
     var vectoring: VectoringView? = null
 
     var link: LinkStatus? = null
+    /**
+     * When the link was lost ([FlightOperation.Pass.nowMs]), kept through failed reconnections
+     * until it is connected again; [Long.MIN_VALUE]: not lost.
+     */
+    var lostSinceMs = Long.MIN_VALUE
     var protocol: String? = null
 
     /** When each sensor's value last arrived ([Sensor]), ms; Long.MIN_VALUE: never. */

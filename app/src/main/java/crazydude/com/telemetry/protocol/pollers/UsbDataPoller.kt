@@ -6,44 +6,30 @@ import com.hoho.android.usbserial.util.SerialInputOutputManager
 import crazydude.com.telemetry.protocol.*
 import crazydude.com.telemetry.protocol.decoder.DataDecoder
 import crazydude.com.telemetry.protocol.sniffer.SerialLink
-import java.io.OutputStream
 import java.io.IOException
-import java.util.concurrent.Executors
+import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Reads the telemetry from a USB serial port opened by [openPort]. It is connected from the
+ * start. It ends once, by [disconnect] or by a read error, whichever comes first: the port (and
+ * its connection) is closed, so that it can be opened again, and the end is reported as
+ * [DataDecoder.Listener.onDisconnected].
+ */
 class UsbDataPoller(
     private val listener: DataDecoder.Listener,
     private val serialPort: UsbSerialPort,
-    private val baudrate: Int,
-    private val connection: UsbDeviceConnection,
     private val logFile: OutputStream?
 ) : DataPoller, SerialLink {
-    private var outputManager: SerialInputOutputManager? = null
+    private val outputManager: SerialInputOutputManager
     private var selectedProtocol: Protocol? = null
-    private var connectedOnce = false
-    private var isDisconnected = true
+    private val ended = AtomicBoolean(false)
 
     /** Sees every byte received, before the protocol decoding (sniffer receiver commands). */
     @Volatile
     override var rawListener: ((ByteArray) -> Unit)? = null
 
     init {
-        connectedOnce = false
-        try {
-            serialPort.open(connection)
-            connectedOnce = true;
-            isDisconnected = false;
-        } catch (e: IOException) {
-            listener.onConnectionFailed()
-            logFile?.close()
-        }
-
-        serialPort.setParameters(
-            baudrate,
-            8,
-            UsbSerialPort.STOPBITS_1,
-            UsbSerialPort.PARITY_NONE
-        )
-
         listener.onConnected()
 
         val protocolDetector =
@@ -83,13 +69,7 @@ class UsbDataPoller(
                             listener?.onProtocolDetected("Link Test")
                         }
 
-                        else -> {
-                            logFile?.close()
-                            listener.onConnectionFailed()
-                            outputManager?.stop()
-                            closePort()
-                            return
-                        }
+                        else -> end()
                     }
                 }
             })
@@ -97,17 +77,7 @@ class UsbDataPoller(
         outputManager =
             SerialInputOutputManager(serialPort, object : SerialInputOutputManager.Listener {
                 override fun onRunError(e: Exception?) {
-                    if ( isDisconnected == false )
-                    {
-                        isDisconnected == true;
-                        if (connectedOnce)
-                        {
-                            listener.onDisconnected()
-                        } else {
-                            listener.onConnectionFailed()
-                        }
-                        logFile?.close()
-                    }
+                    end()
                 }
 
                 override fun onNewData(data: ByteArray?) {
@@ -127,28 +97,32 @@ class UsbDataPoller(
                     }
                 }
             })
-        Executors.newSingleThreadExecutor().submit(outputManager!!)
+        outputManager.start()
     }
 
-
     override fun disconnect() {
-        if ( isDisconnected == false )
-        {
-            isDisconnected = true;
-            outputManager?.stop()
-            closePort()
+        end()
+    }
+
+    /** The first call closes everything and reports the end; later ones do nothing. */
+    private fun end() {
+        if (!ended.compareAndSet(false, true)) return
+        outputManager.stop()
+        closePort()
+        try {
             logFile?.close()
-            listener.onDisconnected()
+        } catch (e: IOException) {
         }
+        listener.onDisconnected()
     }
 
     /** Commands to the receiver, written next to the reading of the telemetry. */
     override fun write(data: ByteArray) {
-        if (isDisconnected) throw IOException("not connected")
+        if (ended.get()) throw IOException("not connected")
         serialPort.write(data, WRITE_TIMEOUT_MS)
     }
 
-    /** Frees the port, so that it can be opened again (e.g. by the binding phrase settings). */
+    /** Frees the port and its connection, so that it can be opened again. */
     private fun closePort() {
         try {
             serialPort.close()
@@ -158,5 +132,24 @@ class UsbDataPoller(
 
     companion object {
         private const val WRITE_TIMEOUT_MS = 500
+
+        /**
+         * Opens [serialPort] for reading. On failure everything is closed again (the port and
+         * [connection]) and an IOException is thrown.
+         */
+        @Throws(IOException::class)
+        fun openPort(serialPort: UsbSerialPort, connection: UsbDeviceConnection, baudrate: Int) {
+            try {
+                serialPort.open(connection)
+                serialPort.setParameters(baudrate, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            } catch (e: Exception) {
+                try {
+                    serialPort.close()  // closes the connection too
+                } catch (closing: Exception) {
+                }
+                connection.close()  // when the port never took it
+                throw IOException("Cannot open the USB serial port: ${e.message}", e)
+            }
+        }
     }
 }

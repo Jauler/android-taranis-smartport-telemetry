@@ -15,7 +15,8 @@ import java.io.File
  * from starting the replay to closing it. Called on the main thread.
  */
 class ReplaySession(
-    val file: File,
+    /** The log played: follows a rename (its records are read already). */
+    var file: File,
     private val operation: FlightOperation,
     private val preferenceManager: PreferenceManager,
     private val mainHandler: Handler

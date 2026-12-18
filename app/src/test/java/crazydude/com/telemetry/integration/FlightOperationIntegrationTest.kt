@@ -212,6 +212,16 @@ class FlightOperationIntegrationTest {
     }
 
     @Test
+    fun theVerticalSpeedIsInMetersPerSecond() {
+        operation.openFlight(Flight.Kind.LIVE)
+        receive(CrsfFrames.vario(2.5), pad, pad)
+        assertEquals(2.5f, flight().values.vSpeed!!, 0.001f)
+        // a dive as fast as a recorded one
+        receive(CrsfFrames.vario(-12.49), pad, pad)
+        assertEquals(-12.49f, flight().values.vSpeed!!, 0.001f)
+    }
+
+    @Test
     fun theCsvRowShowsTheDecodedFlight() {
         operation.openFlight(Flight.Kind.LIVE)
         receive(CrsfFrames.gps(54.9226, 24.4711, 93, 26), pad, CrsfFrames.battery(16.4, 0.0, 0), pad, pad)

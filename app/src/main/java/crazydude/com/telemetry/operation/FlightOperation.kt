@@ -68,10 +68,29 @@ class FlightOperation(
     /** Ends the flight (manual disconnect, replay closed). */
     fun closeFlight() {
         synchronized(lock) {
-            flight = null
-            processors.forEach { it.onFlightChanged() }
-            monitors.forEach { it.onFlightChanged() }
+            dropFlight()
         }
+    }
+
+    /**
+     * Ends the flight only if [condition] holds for it now (the time from the operation's clock),
+     * checked under the lock: no sample can change the flight between the check and the end.
+     *
+     * @return whether the flight was ended
+     */
+    fun closeFlightIf(condition: (Flight, Long) -> Boolean): Boolean {
+        synchronized(lock) {
+            val flight = flight ?: return false
+            if (!condition(flight, clock())) return false
+            dropFlight()
+            return true
+        }
+    }
+
+    private fun dropFlight() {
+        flight = null
+        processors.forEach { it.onFlightChanged() }
+        monitors.forEach { it.onFlightChanged() }
     }
 
     /**
@@ -87,7 +106,7 @@ class FlightOperation(
         val commands: List<Command>
         synchronized(lock) {
             val pass = Pass(sample, clock())
-            apply(sample)
+            apply(sample, pass.nowMs)
             processors.forEach { it.process(pass) }
             if (!rebuilding) monitors.forEach { it.check(pass) }
             events = ArrayList(pendingEvents)
@@ -100,12 +119,19 @@ class FlightOperation(
     }
 
     /** The plain data: written here, everything derived is up to the processors. */
-    private fun apply(sample: Sample) {
+    private fun apply(sample: Sample, nowMs: Long) {
         val flight = flight
         when (sample) {
             is Sample.Telemetry -> flight?.values?.merge(sample.frame)
             is Sample.Restart -> flight?.restart()
-            is Sample.Link -> flight?.link = sample.status
+            is Sample.Link -> flight?.let {
+                it.link = sample.status
+                when (sample.status) {
+                    LinkStatus.LOST -> if (it.lostSinceMs == Long.MIN_VALUE) it.lostSinceMs = nowMs
+                    LinkStatus.CONNECTED -> it.lostSinceMs = Long.MIN_VALUE
+                    LinkStatus.FAILED, LinkStatus.DISCONNECTED -> {}
+                }
+            }
             is Sample.Protocol -> flight?.protocol = sample.name
             is Sample.Terrain -> flight?.terrain = sample.state
             is Sample.Traffic -> environment.traffic = sample.aircraft

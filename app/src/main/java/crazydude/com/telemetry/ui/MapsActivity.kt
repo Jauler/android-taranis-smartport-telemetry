@@ -1,6 +1,7 @@
 package crazydude.com.telemetry.ui
 
 import crazydude.com.telemetry.ingestion.ReplaySession
+import crazydude.com.telemetry.logger.LogFiles
 import crazydude.com.telemetry.operation.Aircraft
 import crazydude.com.telemetry.operation.EnvironmentSnapshot
 import crazydude.com.telemetry.operation.Event
@@ -263,6 +264,9 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private var followMode = true
     private var hasGPSFix = false
     private var replayFileString: String? = null
+    /** The replay's loading progress and what updates it, while it shows. */
+    private var replayLoading: ProgressDialog? = null
+    private var replayLoadingPoll: Runnable? = null
     private var dataService: DataService? = null
     private var lastPhoneBattery = 0
 
@@ -295,6 +299,17 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private var lastSelectedBLEDeviceAddress = "";
 
     private var lastConnectionType = CONNTYPE_NONE;
+
+    /** What the connect button is set up to do in a live flight. */
+    private enum class LiveButton {
+        /** Not a live flight's button (idle, replay, connecting). */
+        NONE,
+        /** Pressed: what it does next follows the flight's state. */
+        PRESSED,
+        DISCONNECT,
+        RECONNECT
+    }
+    private var liveButton = LiveButton.NONE
 
     private val serviceConnection: ServiceConnection = object : ServiceConnection {
         override fun onServiceDisconnected(p0: ComponentName?) {
@@ -910,6 +925,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         val session = dataService?.replay ?: return
         replayFileString = session.file.name
         switchToReplayMode()
+        hideReplayLoading()
         if (session.size >= 0) {
             showReplayControls(session)
             return
@@ -928,21 +944,33 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         progressDialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         val poll = object : Runnable {
             override fun run() {
-                val current = dataService?.replay
-                if (current !== session || isDestroyed) {
-                    progressDialog.dismiss()
+                if (dataService?.replay !== session) {
+                    hideReplayLoading()
                     return
                 }
                 progressDialog.progress = session.loadPercent
                 if (session.size >= 0) {
-                    progressDialog.dismiss()
+                    hideReplayLoading()
                     showReplayControls(session)
                 } else {
                     renderHandler.postDelayed(this, 100)
                 }
             }
         }
+        replayLoading = progressDialog
+        replayLoadingPoll = poll
         poll.run()
+    }
+
+    /**
+     * Ends the replay's loading progress, if it shows. Also called from [onDestroy], while the
+     * dialog's window can still be closed: after it, dismissing it throws (the screen turned).
+     */
+    private fun hideReplayLoading() {
+        replayLoadingPoll?.let { renderHandler.removeCallbacks(it) }
+        replayLoadingPoll = null
+        replayLoading?.dismiss()
+        replayLoading = null
     }
 
     private fun showReplayControls(session: ReplaySession) {
@@ -1227,39 +1255,59 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
                     connectToUSBDevice(port, connection)
                 }
             } else {
-                val pendingIntent =
-                    PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_DEVICE), 0)
-                registerReceiver(object : BroadcastReceiver() {
-                    override fun onReceive(context: Context?, intent: Intent?) {
-                        if (ACTION_USB_DEVICE == intent?.action) {
-                            synchronized(this) {
-                                val device: UsbDevice? =
-                                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
-
-                                if (intent.getBooleanExtra(
-                                        UsbManager.EXTRA_PERMISSION_GRANTED,
-                                        false
-                                    )
-                                ) {
-                                    device?.apply {
-                                        connectUSB()
-                                    }
-                                } else {
-                                    Toast.makeText(
-                                        this@MapsActivity,
-                                        "You need to allow permission in order to connect with a usb",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        }
-
-                        unregisterReceiver(this)
-                    }
-                }, IntentFilter(ACTION_USB_DEVICE))
-                usbManager.requestPermission(driver.device, pendingIntent)
+                requestUsbPermission(usbManager, driver.device) { connectUSB() }
             }
         }
+    }
+
+    /** Asks for the permission to open [device]; [onGranted] once it is given. */
+    private fun requestUsbPermission(usbManager: UsbManager, device: UsbDevice, onGranted: () -> Unit) {
+        val pendingIntent = PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_DEVICE), 0)
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (ACTION_USB_DEVICE == intent?.action) {
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    if (granted && intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) != null) {
+                        onGranted()
+                    } else if (!granted) {
+                        Toast.makeText(
+                            this@MapsActivity,
+                            "You need to allow permission in order to connect with a usb",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                unregisterReceiver(this)
+            }
+        }, IntentFilter(ACTION_USB_DEVICE))
+        usbManager.requestPermission(device, pendingIntent)
+    }
+
+    /**
+     * The live flight's lost link is connected again: the same USB device (by vendor and product),
+     * or in debug builds the debug link. The flight goes on.
+     */
+    private fun reconnect() {
+        val service = dataService ?: return
+        val wanted = service.lostUsbDevice()
+        if (wanted == null) {
+            service.reconnectDebugLink()
+            return
+        }
+        val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val driver = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)
+            .firstOrNull { wanted.matches(it.device) }
+        val port = driver?.ports?.firstOrNull()
+        if (driver == null || port == null) {
+            Toast.makeText(this, "The USB device is not attached", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val connection = usbManager.openDevice(driver.device)
+        if (connection == null) {
+            requestUsbPermission(usbManager, driver.device) { reconnect() }
+            return
+        }
+        service.reconnect(port, connection)
     }
 
     override fun onResume() {
@@ -1631,6 +1679,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         renderHandler.removeCallbacks(renderTask)
+        hideReplayLoading()
         events?.close()
         events = null
         unregisterReceiver(stoppedReceiver)
@@ -1800,6 +1849,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         v.rcChannels?.let { channels -> if (shownRcChannels?.contentEquals(channels) != true) rc_widget.setChannels(channels) }
         shownRcChannels = v.rcChannels
         renderStale(stale)
+        renderConnectButton(flight?.kind, flight?.link)
         val rateAlpha = if (flight?.kind == Flight.Kind.REPLAY) 0.5f else 1f
         if (tlmRate.alpha != rateAlpha) tlmRate.alpha = rateAlpha
 
@@ -2295,6 +2345,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     }
 
     private fun switchToIdleState() {
+        liveButton = LiveButton.NONE
         resetUI()
         menuButton.hide()
         seekBar.visibility = View.GONE
@@ -2325,13 +2376,39 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private fun switchToConnectedState() {
         replayButton.visibility = View.GONE
         menuButton.show()
-        connectButton.text = getString(R.string.disconnect)
+        liveButton = LiveButton.PRESSED  // set up anew below
+        val state = dataService?.operation?.read { f, _ -> f?.kind to f?.link }
+        renderConnectButton(state?.first, state?.second)
+    }
+
+    /**
+     * A live flight's button, set from the flight's state on every redraw: Reconnect while the
+     * link is lost and the user can connect it again (USB), Disconnect otherwise.
+     */
+    private fun renderConnectButton(kind: Flight.Kind?, link: LinkStatus?) {
+        if (liveButton == LiveButton.NONE || kind != Flight.Kind.LIVE) return
+        val lost = link == LinkStatus.LOST || link == LinkStatus.FAILED
+        val wanted = if (lost && dataService?.canReconnectByHand() == true) LiveButton.RECONNECT else LiveButton.DISCONNECT
+        if (wanted == liveButton) return
+        liveButton = wanted
         connectButton.isEnabled = true
-        connectButton.setOnClickListener {
-            connectButton.isEnabled = false
-            connectButton.text = getString(R.string.disconnecting)
-            lastConnectionType = CONNTYPE_NONE; //reset last connection type to skip reconnection
-            dataService?.disconnect()
+        if (wanted == LiveButton.RECONNECT) {
+            connectButton.text = getString(R.string.reconnect)
+            connectButton.setOnClickListener {
+                connectButton.isEnabled = false
+                connectButton.text = getString(R.string.reconnecting)
+                liveButton = LiveButton.PRESSED
+                reconnect()
+            }
+        } else {
+            connectButton.text = getString(R.string.disconnect)
+            connectButton.setOnClickListener {
+                connectButton.isEnabled = false
+                connectButton.text = getString(R.string.disconnecting)
+                liveButton = LiveButton.PRESSED
+                lastConnectionType = CONNTYPE_NONE; //reset last connection type to skip reconnection
+                dataService?.disconnect()
+            }
         }
     }
 
@@ -2476,7 +2553,9 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
 
         val currentFileName = replayFileString ?: "";
         val editText = EditText(this)
-        editText.setText(currentFileName)
+        // the log keeps its extension: only the name is edited
+        editText.setText(LogFiles.baseName(currentFileName))
+        editText.setSelection(editText.text.length)
 
         this.showDialog( AlertDialog.Builder(this)
         .setTitle("Rename Log")
@@ -2491,22 +2570,22 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         }.create())
     }
 
-    private fun renameLog(currentFileName: String, newFileName: String) {
-        val currentFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), currentFileName)
-        val newFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), newFileName)
-
-        if (currentFile.renameTo(newFile)) {
-            Toast.makeText(this, "Log renamed successfully.", Toast.LENGTH_SHORT).show()
-
-            val csvCurrentFileName = replaceExtension( currentFileName, ".csv")
-            val csvNewFileName = replaceExtension( newFileName, ".csv")
-            val csvCurrentFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), csvCurrentFileName)
-            val csvNewFile = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), csvNewFileName)
-            csvCurrentFile.renameTo(csvNewFile)
-
-            replayFileString = newFileName;
-        } else {
-            Toast.makeText(this, "Failed to rename log.", Toast.LENGTH_SHORT).show()
+    private fun renameLog(currentFileName: String, typedName: String) {
+        val dir = Environment.getExternalStoragePublicDirectory("TelemetryLogs")
+        when (val rename = LogFiles.rename(currentFileName, typedName) { File(dir, it).exists() }) {
+            is LogFiles.Rename.Refused -> Toast.makeText(this, rename.reason, Toast.LENGTH_SHORT).show()
+            is LogFiles.Rename.To -> {
+                val newFile = File(dir, rename.log)
+                if (File(dir, currentFileName).renameTo(newFile)) {
+                    val csv = File(dir, LogFiles.csvOf(currentFileName))
+                    if (csv.exists()) csv.renameTo(File(dir, rename.csv))
+                    replayFileString = rename.log
+                    dataService?.replay?.let { if (it.file.name == currentFileName) it.file = newFile }
+                    Toast.makeText(this, "Log renamed to ${rename.log}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Failed to rename log.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -2533,7 +2612,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         if (currentFile.delete()) {
             Toast.makeText(this, "Log deleted successfully.", Toast.LENGTH_SHORT).show()
 
-            val csvFileName = replaceExtension( fileName, ".csv")
+            val csvFileName = LogFiles.csvOf(fileName)
             val currentFileCSV = File(Environment.getExternalStoragePublicDirectory("TelemetryLogs"), csvFileName)
             currentFileCSV.delete();
 
@@ -2560,14 +2639,9 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         }.start()
     }
 
-    fun replaceExtension(fileName: String, newExtension : String): String {
-        val extensionSeparatorIndex = fileName.lastIndexOf(".")
-        if (extensionSeparatorIndex != -1) {
-            val nameWithoutExtension = fileName.substring(0, extensionSeparatorIndex)
-            return nameWithoutExtension + newExtension
-        }
-        return fileName
-    }
+    /** Never [fileName] itself: an export must not replace the log it is made from. */
+    fun replaceExtension(fileName: String, newExtension : String): String =
+        LogFiles.withExtension(fileName, newExtension)
 
     fun showExportGPXDialog() {
         dataService?.replay?.pause()

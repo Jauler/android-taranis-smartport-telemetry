@@ -70,7 +70,8 @@ class CrsfDataDecoder(listener: Listener) : DataDecoder(listener) {
                 listener.onGSpeedData(speed)
             }
             Protocol.VSPEED -> {
-                val speed = data.data / 10f
+                // cm/s, as EdgeTX reads it
+                val speed = data.data / 100f
                 listener.onVSpeedData(speed)
             }
             Protocol.RSSI -> {
