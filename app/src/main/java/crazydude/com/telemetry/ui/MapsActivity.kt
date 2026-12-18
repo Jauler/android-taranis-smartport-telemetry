@@ -264,6 +264,9 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     private var followMode = true
     private var hasGPSFix = false
     private var replayFileString: String? = null
+    /** The replay's loading progress and what updates it, while it shows. */
+    private var replayLoading: ProgressDialog? = null
+    private var replayLoadingPoll: Runnable? = null
     private var dataService: DataService? = null
     private var lastPhoneBattery = 0
 
@@ -911,6 +914,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         val session = dataService?.replay ?: return
         replayFileString = session.file.name
         switchToReplayMode()
+        hideReplayLoading()
         if (session.size >= 0) {
             showReplayControls(session)
             return
@@ -929,21 +933,33 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         progressDialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         val poll = object : Runnable {
             override fun run() {
-                val current = dataService?.replay
-                if (current !== session || isDestroyed) {
-                    progressDialog.dismiss()
+                if (dataService?.replay !== session) {
+                    hideReplayLoading()
                     return
                 }
                 progressDialog.progress = session.loadPercent
                 if (session.size >= 0) {
-                    progressDialog.dismiss()
+                    hideReplayLoading()
                     showReplayControls(session)
                 } else {
                     renderHandler.postDelayed(this, 100)
                 }
             }
         }
+        replayLoading = progressDialog
+        replayLoadingPoll = poll
         poll.run()
+    }
+
+    /**
+     * Ends the replay's loading progress, if it shows. Also called from [onDestroy], while the
+     * dialog's window can still be closed: after it, dismissing it throws (the screen turned).
+     */
+    private fun hideReplayLoading() {
+        replayLoadingPoll?.let { renderHandler.removeCallbacks(it) }
+        replayLoadingPoll = null
+        replayLoading?.dismiss()
+        replayLoading = null
     }
 
     private fun showReplayControls(session: ReplaySession) {
@@ -1632,6 +1648,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         renderHandler.removeCallbacks(renderTask)
+        hideReplayLoading()
         events?.close()
         events = null
         unregisterReceiver(stoppedReceiver)
