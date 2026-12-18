@@ -36,6 +36,10 @@ object CrsfFrames {
         frame(0x14, byteArrayOf((-rssiDbm).toByte(), (-rssiDbm).toByte(), lq.toByte(), 5, 0, rfMode.toByte(), 3,
             (-rssiDbm).toByte(), lq.toByte(), 4))
 
+    /** Vertical speed, sent in cm/s. */
+    fun vario(metersPerSecond: Double): ByteArray =
+        frame(0x07, ByteBuffer.allocate(2).putShort(Math.round(metersPerSecond * 100).toShort()).array())
+
     fun flightMode(mode: String): ByteArray = frame(0x21, (mode + "\u0000").toByteArray())
 
     fun rcChannels(): ByteArray = frame(0x16, ByteArray(22) { 0x55 })
