@@ -115,15 +115,16 @@ class Alerts(context: Context, private val preferenceManager: PreferenceManager)
             return "$kind: $name, ${shortHeight(zone.lower, zone.lowerMeters)} - ${shortHeight(zone.upper, zone.upperMeters)}"
         }
 
+        /** The distance left along the route is not said: the toast and the map show it. */
         fun spokenVector(cue: VectorCue): String = when (cue) {
             is VectorCue.Heading -> "Heading ${spokenHeading(cue.headingDeg)}" + (cue.offLineM?.let { ", route ${spokenDistance(it)}" } ?: "") +
                 spokenLineOfSight(cue.losAltitudeM)
             is VectorCue.Reassurance ->
-                (if (cue.offLineM == null) "On route, heading ${spokenHeading(cue.headingDeg)}, ${spokenDistance(cue.leftM)}"
-                else "Heading ${spokenHeading(cue.headingDeg)}, route ${spokenDistance(cue.offLineM)}, ${spokenDistance(cue.leftM)}") +
+                (if (cue.offLineM == null) "On route, heading ${spokenHeading(cue.headingDeg)}"
+                else "Heading ${spokenHeading(cue.headingDeg)}, route ${spokenDistance(cue.offLineM)}") +
                     spokenLineOfSight(cue.losAltitudeM)
             is VectorCue.Armed -> "Armed, following ${cue.planName}"
-            is VectorCue.Returning -> "Returning along route, ${spokenDistance(cue.leftM)}"
+            is VectorCue.Returning -> "Returning along route"
             is VectorCue.Resuming -> "Resuming route"
             VectorCue.RouteComplete -> "Route complete"
             VectorCue.RouteStart -> "Route start"

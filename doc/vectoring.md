@@ -41,7 +41,7 @@ Assumptions:
 
   Corners are cut on the inside, because the spot goes round the corner first.
 - **Turning back:** when the aircraft consistently keeps flying backward along the line for the
-  configured time and distance, the app says "Returning along route, 2.1 kilometers" and
+  configured time and distance, the app says "Returning along route" and
   guides back along the line. Going forward again works the same way and is announced as
   "Resuming route". Until the change is confirmed, guidance carries on in the old
   direction.
@@ -186,9 +186,8 @@ A `FlightOperation.Monitor`, like `ZoneMonitor`.
     repeat);
   - never more often than every 4 s.
 - **Reassurance:** in `FOLLOWING`, when no cue has been spoken for the reassurance period
-  (setting, default 30 s), the current heading is spoken anyway, with the distance left
-  along the line. So the pilot hears the app is working even while flying exactly on the
-  line, when nothing else would be said.
+  (setting, default 30 s), the current heading is spoken anyway. So the pilot hears the app
+  is working even while flying exactly on the line, when nothing else would be said.
 - **Line of sight:** the heading cues and the reassurance also carry the lowest altitude
   with a free radio line of sight to the antenna, from the terrain readouts
   (`flight.terrain.minLosAltitude`). It is the number the min-LOS readout shows, measured
@@ -205,16 +204,17 @@ A `FlightOperation.Monitor`, like `ZoneMonitor`.
 - **Cues:**
   - "Heading zero four five": digits spoken one by one.
   - "Heading two seven zero, route 400 meters": when more than 300 m from the line.
-  - "On route, heading zero four five, 2.1 kilometers": the reassurance. More than 300 m
-    from the line it doesn't say "On route": "Heading zero four five, route 400 meters,
-    2.1 kilometers".
+  - "On route, heading zero four five": the reassurance. More than 300 m from the line it
+    doesn't say "On route": "Heading zero four five, route 400 meters".
+  - The distance left along the route is not spoken, in the reassurance or in "Returning
+    along route". The toasts and the map readout show it.
   - The line of sight ends the heading cues and the reassurance, rounded up to 10 m:
     "Heading zero four five, arlos 130". "arlos" is RLOS (radio line of sight) written so
     that TTS reads it as one word: written "RLOS" or "rlos", it is spelled out letter by
     letter, which takes longer than "line of sight". It is always in metres, so the unit is
     left out. Below the reference: "arlos minus 20".
   - "Armed, following <plan name>".
-  - "Returning along route, 2.1 kilometers", "Resuming route", "Route complete",
+  - "Returning along route", "Resuming route", "Route complete",
     "Route start", "No position".
 - **Toasts:** every spoken cue is also shown as a toast while the map is open, like the
   zone and traffic warnings: `MapsActivity` turns each `Event.Vector` into a long toast,
@@ -272,7 +272,7 @@ A `FlightOperation.Monitor`, like `ZoneMonitor`.
   last point, where the closest point is looked for first. The window grows beyond it to
   cover the distance flyable since the previous fix.
 - **Reassurance period:** the longest silence while following the line. When nothing has
-  been said for this long, the heading and distance left are spoken.
+  been said for this long, the heading is spoken.
 - **No-position time:** how long without a position before "No position" is spoken. The
   warning is unsettling, so it should be real: the default is long enough to ride out
   lost frames, and the minimum is above the longest interval between fixes (9.6 s).

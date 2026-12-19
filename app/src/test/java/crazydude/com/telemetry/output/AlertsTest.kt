@@ -57,11 +57,11 @@ class AlertsTest {
         Locale.setDefault(Locale("lt", "LT"))
         assertEquals("Heading zero four five", Alerts.spokenVector(VectorCue.Heading(45, null)))
         assertEquals("Heading two seven zero, route 400 meters", Alerts.spokenVector(VectorCue.Heading(270, 412)))
-        assertEquals("On route, heading three six zero, 2.1 kilometers", Alerts.spokenVector(VectorCue.Reassurance(360, null, 2080)))
-        assertEquals("Heading zero four five, route 400 meters, 12 kilometers", Alerts.spokenVector(VectorCue.Reassurance(45, 400, 12_300)))
+        // the distance left along the route is not said
+        assertEquals("On route, heading three six zero", Alerts.spokenVector(VectorCue.Reassurance(360, null, 2080)))
+        assertEquals("Heading zero four five, route 400 meters", Alerts.spokenVector(VectorCue.Reassurance(45, 400, 12_300)))
         assertEquals("Armed, following River run", Alerts.spokenVector(VectorCue.Armed("River run")))
-        assertEquals("Returning along route, 950 meters", Alerts.spokenVector(VectorCue.Returning(940)))
-        assertEquals("Returning along route, 1.0 kilometers", Alerts.spokenVector(VectorCue.Returning(960)))
+        assertEquals("Returning along route", Alerts.spokenVector(VectorCue.Returning(940)))
         assertEquals("Resuming route", Alerts.spokenVector(VectorCue.Resuming(3000)))
         assertEquals("Route complete", Alerts.spokenVector(VectorCue.RouteComplete))
         assertEquals("No position", Alerts.spokenVector(VectorCue.NoPosition))
@@ -74,8 +74,11 @@ class AlertsTest {
         assertEquals("Heading zero four five, arlos 120", Alerts.spokenVector(VectorCue.Heading(45, null, 120)))
         assertEquals("Heading two seven zero, route 400 meters, arlos 0", Alerts.spokenVector(VectorCue.Heading(270, 412, -3)))
         assertEquals("Heading zero four five, arlos minus 20", Alerts.spokenVector(VectorCue.Heading(45, null, -27)))
-        assertEquals("On route, heading three six zero, 2.1 kilometers, arlos 1250",
+        assertEquals("On route, heading three six zero, arlos 1250",
             Alerts.spokenVector(VectorCue.Reassurance(360, null, 2080, 1241)))
+        // far from the line too
+        assertEquals("Heading zero four five, route 400 meters, arlos 130",
+            Alerts.spokenVector(VectorCue.Reassurance(45, 400, 12_300, 121)))
         // not in the toasts: the map has its own readout of it
         assertEquals("HDG 045°", Alerts.shortVector(VectorCue.Heading(45, null, 121)))
         assertEquals("On route · HDG 045° · 2.1 km", Alerts.shortVector(VectorCue.Reassurance(45, null, 2080, -27)))
