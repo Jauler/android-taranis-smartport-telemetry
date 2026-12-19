@@ -31,13 +31,13 @@ Assumptions:
 ## Behaviour
 
 - **Following the line:** the heading always points at a spot on the line, a push
-  distance (300 m) ahead of the aircraft's closest point on it. This is the "pure pursuit"
+  distance (600 m) ahead of the aircraft's closest point on it. This is the "pure pursuit"
   rule used for path following in robotics and autopilots. One rule covers every distance
   from the line:
   - On the line, it points along the line.
-  - A little off, it points gently back toward the line: 9° at 50 m, 18° at 100 m.
-  - Far off, it points almost straight at the line: 73° at 1 km. Guidance never gives up,
-    however far away the aircraft is.
+  - A little off, it points gently back toward the line: 5° at 50 m, 10° at 100 m.
+  - Far off, it points more and more straight at the line: 59° at 1 km, 79° at 3 km.
+    Guidance never gives up, however far away the aircraft is.
 
   Corners are cut on the inside, because the spot goes round the corner first.
 - **Turning back:** when the aircraft consistently keeps flying backward along the line for the
@@ -116,7 +116,7 @@ state, plus the cues it wants.
   branch. Where the line turns back on itself within the window, the part ahead in the
   current direction is taken (see `RouteGeometry`).
 - The window reaches along the line either side of the previous `s`, by the larger of:
-  - the search window (setting, default 200 m);
+  - the search window (setting, default 400 m);
   - the time since the previous fix × 50 m/s, plus the distance from the line.
 
   So it always covers the distance the aircraft can have flown since the previous fix:
@@ -126,7 +126,7 @@ state, plus the cues it wants.
   the whole line. Among near-equal candidates it takes the one nearest the start.
 - The window can't lock the search out. Every fix is also searched over the whole line. If
   the closest point on the whole line is nearer than the one in the window by more than
-  the jump margin (setting, default 500 m), it is taken instead. That covers the aircraft
+  the jump margin (setting, default 750 m), it is taken instead. That covers the aircraft
   having flown out of the window while the GPS was gone: faster than 50 m/s, or with the
   first fix after the gap far off. Where the plan overlaps or crosses itself, both branches
   are about equally near, so the window still decides there. A jump to a point outside the
@@ -134,7 +134,7 @@ state, plus the cues it wants.
 
 **The heading**
 
-- The closest point is pushed along the line by the push distance (setting, default 300 m),
+- The closest point is pushed along the line by the push distance (setting, default 600 m),
   forward or backward according to the direction, clamped at the line's ends.
 - The heading is the bearing from the aircraft to the pushed point.
 - The push distance should be more than the distance flown between two fixes: about 270 m
@@ -168,7 +168,8 @@ The only evidence is the movement along the line since the previous fix (Δs):
 **Ends**
 
 - When the pushed point reaches the end in the current direction, "Route complete" is
-  spoken once (going backward: "Route start"). There is nothing else special about the
+  spoken once (going backward: "Route start"): with the default push distance, 600 m
+  before the end. There is nothing else special about the
   ends: the pushed point stays at the end, and the direction only changes by the usual
   rule.
 
@@ -260,11 +261,11 @@ A `FlightOperation.Monitor`, like `ZoneMonitor`.
 | Vectoring | off | |
 | Active flight plan | none | chosen in Manage flight plans |
 | Spoken cues | on | |
-| Push distance | 300 m | 100–1000 m |
+| Push distance | 600 m | 100–1000 m |
 | Reversal distance | 150 m | 50–500 m |
 | Reversal time | 10 s | 0–60 s |
-| Search window | 200 m | 50–2000 m |
-| Jump margin | 500 m | 0–2000 m |
+| Search window | 400 m | 50–2000 m |
+| Jump margin | 750 m | 0–2000 m |
 | Reassurance period | 30 s | 10–120 s |
 | No-position time | 30 s | 10–120 s |
 
@@ -307,14 +308,18 @@ A `FlightOperation.Monitor`, like `ZoneMonitor`.
      aircraft didn't then keep to (it went on less than 300 m, or to the end), how often a
      heading is spoken, and how far the headings were from the way the aircraft went. That
      is done for a range of push distances, reversal distances and reversal times.
-   - Results, over 28 flights out and back of 1.3 to 17 km: with the defaults, the turn
-     back is confirmed a median 14 s after the farthest point (90th percentile 20 s). On
-     the way out, on the line, a heading is spoken about 1.5 times a minute. A reversal time of
-     5 s confirms 3 s sooner with as many unkept changes; 250 m or 20 s take 3 to 11 s
-     longer, with a quarter fewer. Most changes after the turn back were real: the aircraft
-     went on that way. The headings were 2° from the way out. On the way back they were 5
-     to 10° off when the pilot flew back along the line, and more when the pilot flew home
-     direct, away from it.
+   - Results, over 34 flights out and back of 1.3 to 18 km: with the defaults, the turn
+     back is confirmed a median 15 s after the farthest point (90th percentile 19 s). On
+     the way out, on the line, a heading is spoken about 1.4 times a minute. A reversal time of
+     5 s confirms 4 s sooner with as many unkept changes; 250 m or 20 s take 2 to 11 s
+     longer, with a fifth to a half fewer. Most changes after the turn back were real: the
+     aircraft went on that way. The headings were 3° from the way out. On the way back they
+     were mostly 4 to 10° off when the pilot flew back along the line, and more when the
+     pilot flew home direct, away from it.
+   - Push distance: against 300 m, the default of 600 m speaks fewer headings (3.1 a
+     minute against 3.8, over the whole flight), and on the way back its headings are
+     nearer the way the aircraft went (a median 20° off against 33°), for 0.6° more on the
+     way out.
 3. **On a phone**, with the debug app only:
    - The debug link, with generated logs and real logs played at their real length
      (`--ei duration`).

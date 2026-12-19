@@ -66,7 +66,7 @@ class VectoringLogHarnessTest {
 
         val defaults = VectoringSettings()
         val sweeps = ArrayList<VectoringSettings>()
-        for (push in listOf(200.0, 300.0, 500.0)) for (reversal in listOf(100.0, 150.0, 250.0)) for (time in listOf(5_000L, 10_000L, 20_000L)) {
+        for (push in listOf(200.0, 300.0, 500.0, 600.0)) for (reversal in listOf(100.0, 150.0, 250.0)) for (time in listOf(5_000L, 10_000L, 20_000L)) {
             sweeps += defaults.copy(pushM = push, reversalM = reversal, reversalMs = time)
         }
         report.append("\n%-26s %5s %5s %5s %5s %5s %7s %7s %7s %7s\n".format("settings", "delay", "p90", "max", "flaps", "kept", "hdg/min", "out", "err out", "err bk"))

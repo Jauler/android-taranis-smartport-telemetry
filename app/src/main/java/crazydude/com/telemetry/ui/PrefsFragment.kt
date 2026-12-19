@@ -659,7 +659,7 @@ class PrefsFragment : PreferenceFragmentCompat() {
         bindNumberPreference(
             "vectoring_reassurance_s", d.reassuranceMs / 1000f, 10f, 120f,
             "The longest silence while following the line: when nothing has been said for this long, the heading " +
-                    "and the distance left are said", "s"
+                    "is said", "s"
         )
         bindNumberPreference(
             "vectoring_no_position_s", d.noPositionMs / 1000f, 10f, 120f,

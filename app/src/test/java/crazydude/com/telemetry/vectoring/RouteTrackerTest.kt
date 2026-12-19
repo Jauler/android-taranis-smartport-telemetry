@@ -163,33 +163,37 @@ class RouteTrackerTest {
         sim.at(100.0, 1000.0)
         sim.fix(0.0)
         sim.arm()
-        // atan(100 / 300) = 18 degrees toward the line
-        assertEquals(340, sim.tracker.guidance!!.headingDeg)
-        assertEquals(VectorCue.Heading(340, null), sim.take().last())
+        // atan(100 / 600) = 9.5 degrees toward the line
+        assertEquals(350, sim.tracker.guidance!!.headingDeg)
+        assertEquals(VectorCue.Heading(350, null), sim.take().last())
     }
 
     @Test
     fun farFromTheLineTheHeadingLeadsAlmostStraightToItAndTellsTheDistance() {
         val sim = Sim(north5km)
-        sim.at(1000.0, 1000.0)
+        sim.at(3000.0, 1000.0)
         sim.fix()
         sim.arm()
-        // atan(1000 / 300) = 73 degrees toward the line
+        // atan(3000 / 600) = 79 degrees toward the line
         val cue = sim.take().last() as VectorCue.Heading
-        assertEquals(285, cue.headingDeg)
-        assertEquals(1000.0, cue.offLineM!!.toDouble(), 10.0)
+        assertEquals(280, cue.headingDeg)
+        assertEquals(3000.0, cue.offLineM!!.toDouble(), 10.0)
     }
 
     @Test
     fun aDriftIsCorrectedOnceTheTargetMovesTenDegrees() {
-        val sim = Sim(north5km)
+        // no reassurance in between: it would tell the heading
+        val sim = Sim(north5km, VectoringSettings(reassuranceMs = 120_000))
         sim.fix()
         sim.arm()
         sim.take()
-        // drifting east little by little
+        // drifting east little by little: 60 m off is atan(60 / 600) = 6 degrees
         sim.fly(30.0, 300.0)
         assertTrue(sim.take().isEmpty())
         sim.fly(60.0, 600.0)
+        assertTrue(sim.take().isEmpty())
+        // 10 degrees at 106 m off
+        sim.fly(120.0, 1200.0)
         val cue = sim.take().filterIsInstance<VectorCue.Heading>().single()
         assertTrue(cue.headingDeg in 345..350)
     }
@@ -301,9 +305,10 @@ class RouteTrackerTest {
         sim.fix()
         sim.arm()
         sim.take()
-        sim.fly(0.0, 1600.0)
+        // the pushed point reaches the end 600 m before it
+        sim.fly(0.0, 1300.0)
         assertTrue(sim.of<VectorCue.RouteComplete>().isEmpty())
-        sim.fly(0.0, 1750.0)
+        sim.fly(0.0, 1450.0)
         assertEquals(1, sim.of<VectorCue.RouteComplete>().size)
         // past the end and circling over it
         sim.fly(0.0, 2100.0)
