@@ -29,8 +29,8 @@ android {
         applicationId "jauler.com.telemetry"
         minSdkVersion 28
         targetSdkVersion 28
-        versionCode 43
-        versionName "jauler-2.6.2"
+        versionCode 44
+        versionName "jauler-2.7.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
