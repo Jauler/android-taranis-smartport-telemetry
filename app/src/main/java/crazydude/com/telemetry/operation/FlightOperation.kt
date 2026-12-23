@@ -134,7 +134,13 @@ class FlightOperation(
             }
             is Sample.Protocol -> flight?.protocol = sample.name
             is Sample.Terrain -> flight?.terrain = sample.state
-            is Sample.Traffic -> environment.traffic = sample.aircraft
+            is Sample.Traffic -> environment.trafficFeeds[sample.source]?.let {
+                it.aircraft = sample.aircraft
+                it.updatedAtMs = nowMs
+            }
+            is Sample.TrafficFeed ->
+                if (sample.running) environment.trafficFeeds[sample.source] = TrafficFeed(nowMs)
+                else environment.trafficFeeds.remove(sample.source)
             is Sample.PilotPosition -> environment.pilot = sample.position
             is Sample.FlightPlans -> environment.flightPlans = sample.plans
             is Sample.Zones -> {

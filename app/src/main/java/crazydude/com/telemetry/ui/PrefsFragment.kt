@@ -14,6 +14,7 @@ import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -21,7 +22,12 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceFragmentCompat
 import crazydude.com.telemetry.R
+import crazydude.com.telemetry.api.FirebaseAuth
+import crazydude.com.telemetry.api.HttpsTrafficAccount
+import crazydude.com.telemetry.ingestion.HttpsTrafficSource
 import crazydude.com.telemetry.manager.FlightPlanManager
+import crazydude.com.telemetry.manager.HttpsTrafficStore
+import crazydude.com.telemetry.maps.Position
 import crazydude.com.telemetry.manager.PreferenceManager
 import androidx.preference.ListPreference
 import com.hoho.android.usbserial.driver.UsbSerialProber
@@ -50,6 +56,7 @@ class PrefsFragment : PreferenceFragmentCompat() {
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             dataService = (binder as DataService.DataBinder).getService()
+            updateHttpsTrafficSummaries()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -61,6 +68,7 @@ class PrefsFragment : PreferenceFragmentCompat() {
 
     private lateinit var prefManager: PreferenceManager
     private lateinit var flightPlanManager: FlightPlanManager
+    private lateinit var httpsTrafficStore: HttpsTrafficStore
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         updateSummary()
     }
@@ -141,6 +149,7 @@ class PrefsFragment : PreferenceFragmentCompat() {
             "The line of sight readout does not turn red while the aircraft is closer than this to the home point"
         )
         bindVectoringPreferences()
+        bindHttpsTrafficPreferences()
         findPreference("terrain_info").setOnPreferenceClickListener {
             showTerrainDialog()
             return@setOnPreferenceClickListener true
@@ -758,5 +767,111 @@ class PrefsFragment : PreferenceFragmentCompat() {
     }
 
     private fun updateSummary() {
+        updateHttpsTrafficSummaries()
+    }
+
+    // --- HTTPS traffic source ---
+
+    /** Its settings are kept encrypted, apart from the others ([HttpsTrafficStore]). */
+    private fun bindHttpsTrafficPreferences() {
+        httpsTrafficStore = HttpsTrafficStore(context!!)
+        val text = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val secret = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val address = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        bindAccountPreference("https_traffic_username", "Username (email)",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, { it.username }) { a, v -> a.copy(username = v.trim()) }
+        bindAccountPreference("https_traffic_password", "Password", secret, { it.password }) { a, v -> a.copy(password = v) }
+        bindAccountPreference("https_traffic_url", "URL, with https:// and the path", address, { it.url }) { a, v -> a.copy(url = v.trim()) }
+        bindAccountPreference("https_traffic_api_key", "API key", text, { it.apiKey }) { a, v -> a.copy(apiKey = v.trim()) }
+        bindAccountPreference("https_traffic_user_agent", "User-agent", text, { it.userAgent }) { a, v -> a.copy(userAgent = v.trim()) }
+        findPreference("https_traffic_test").setOnPreferenceClickListener {
+            testHttpsTraffic()
+            return@setOnPreferenceClickListener true
+        }
+    }
+
+    private fun bindAccountPreference(
+        key: String, title: String, inputType: Int,
+        get: (HttpsTrafficAccount) -> String, set: (HttpsTrafficAccount, String) -> HttpsTrafficAccount
+    ) {
+        findPreference(key).setOnPreferenceClickListener {
+            val editText = EditText(context)
+            editText.inputType = inputType
+            // the account stays on the phone: no offer to save it to a password manager in the cloud
+            editText.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            editText.setText(get(httpsTrafficStore.loadAccount()))
+            editText.setSelection(editText.text.length)
+            AlertDialog.Builder(context!!)
+                .setTitle(title)
+                .setView(editText)
+                .setPositiveButton("OK") { _, _ ->
+                    try {
+                        httpsTrafficStore.saveAccount(set(httpsTrafficStore.loadAccount(), editText.text.toString()))
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Cannot store it encrypted: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                    updateHttpsTrafficSummaries()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return@setOnPreferenceClickListener true
+        }
+    }
+
+    /** The password and the API key are not shown, only whether they are there. */
+    private fun updateHttpsTrafficSummaries() {
+        if (!this::httpsTrafficStore.isInitialized) return
+        val account = httpsTrafficStore.loadAccount()
+        fun show(key: String, value: String, secret: Boolean = false) {
+            findPreference(key).summary = if (value.isEmpty()) "Not set" else if (secret) "Set" else value
+        }
+        show("https_traffic_username", account.username)
+        show("https_traffic_password", account.password, secret = true)
+        show("https_traffic_url", account.url)
+        show("https_traffic_api_key", account.apiKey, secret = true)
+        show("https_traffic_user_agent", account.userAgent)
+
+        val problem = if (httpsTrafficStore.isUnreadable()) "the stored account cannot be decrypted, enter it again" else account.problem()
+        val status = when {
+            !prefManager.isHttpsTrafficEnabled() -> null
+            problem != null -> "Not running: $problem"
+            else -> dataService?.httpsTrafficError?.let { "No aircraft: $it" }
+        }
+        findPreference("https_traffic_enabled").summary =
+            "Aircraft from a provider with a login (orange on the map; magenta: both sources)" + (status?.let { "\n$it" } ?: "")
+    }
+
+    /** Always a login with the password: tokens kept from an earlier one would hide a wrong password. */
+    private fun testHttpsTraffic() {
+        val preference = findPreference("https_traffic_test")
+        val account = httpsTrafficStore.loadAccount()
+        account.problem()?.let {
+            preference.summary = "Cannot connect: $it"
+            return
+        }
+        preference.isEnabled = false
+        preference.summary = "Connecting..."
+        val store = httpsTrafficStore
+        val pilot = dataService?.operation?.read { _, environment -> environment.pilot }
+        val radiusKm = prefManager.getFr24RadiusKm()
+        Thread {
+            val result = try {
+                val client = HttpsTrafficSource.client(account, object : FirebaseAuth.TokenStore {
+                    override fun load(account: HttpsTrafficAccount): FirebaseAuth.Tokens? = null
+                    override fun save(account: HttpsTrafficAccount, tokens: FirebaseAuth.Tokens?) = store.save(account, tokens)
+                })
+                // without a position, anywhere: the login and the address are tested all the same
+                val traffic = client.fetch(pilot ?: Position(0.0, 0.0), radiusKm * 1000.0)
+                val grounded = traffic.count { it.grounded }
+                if (pilot == null) "Works. The phone's location is not known yet, so no aircraft around it"
+                else "Works: ${traffic.size - grounded} aircraft in the air within $radiusKm km, $grounded on the ground"
+            } catch (e: Exception) {
+                "Failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+            handler.post {
+                preference.isEnabled = true
+                preference.summary = result
+            }
+        }.start()
     }
 }

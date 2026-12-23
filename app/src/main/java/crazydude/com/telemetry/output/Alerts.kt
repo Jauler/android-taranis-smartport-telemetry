@@ -10,12 +10,14 @@ import crazydude.com.telemetry.BuildConfig
 import crazydude.com.telemetry.R
 import crazydude.com.telemetry.manager.PreferenceManager
 import crazydude.com.telemetry.operation.Event
+import crazydude.com.telemetry.operation.TrafficSource
 import crazydude.com.telemetry.operation.Zone
 import crazydude.com.telemetry.vectoring.VectorCue
 
 /**
  * Says and sounds what the flight operation raises, with or without a screen: connection sounds
- * (if voice messages are on in the settings), spoken traffic warnings, spoken zone warnings and
+ * (if voice messages are on in the settings), spoken traffic warnings, traffic data lost and
+ * restored during a flight, spoken zone warnings and
  * vectoring (if on in the settings).
  *
  * Everything is said in the order it comes, and nothing is dropped: a vectoring heading that
@@ -55,8 +57,10 @@ class Alerts(context: Context, private val preferenceManager: PreferenceManager)
             is Event.ConnectionFailed -> sound(failed)
             is Event.Reconnecting -> sound(reconnecting)
             is Event.TrafficWarning -> if (ttsReady) {
-                say(spokenWarning(event), "fr24_warning_${event.aircraft.flightId}")
+                say(spokenWarning(event), "traffic_warning_${event.aircraft.id}")
             }
+            is Event.TrafficLost -> if (ttsReady && event.inFlight) say(trafficLost(event), "traffic_lost")
+            is Event.TrafficRestored -> if (ttsReady && event.inFlight) say(trafficRestored(event), "traffic_restored")
             is Event.ZoneWarning -> if (ttsReady && preferenceManager.isUtmZonesTtsEnabled()) {
                 say(spokenZoneWarning(event.zone), "zone_warning_${event.zone.id}")
             }
@@ -88,11 +92,19 @@ class Alerts(context: Context, private val preferenceManager: PreferenceManager)
 
         fun spokenWarning(w: Event.TrafficWarning): String =
             "Traffic, ${direction(w.bearingDeg, SPOKEN)}, ${"%.1f".format(w.distanceMeters / 1000.0)} kilometers, " +
-                    "altitude ${w.aircraft.altMeters} meters"
+                    (w.aircraft.altMeters?.let { "altitude $it meters" } ?: "altitude unknown")
 
         fun shortWarning(w: Event.TrafficWarning): String =
             "TRAFFIC: ${w.aircraft.displayName} ${"%.1f".format(w.distanceMeters / 1000.0)}km " +
-                    "${direction(w.bearingDeg, CARDINAL)}, alt ${w.aircraft.altMeters}m"
+                    "${direction(w.bearingDeg, CARDINAL)}, alt ${w.aircraft.altMeters?.let { "${it}m" } ?: "unknown"}"
+
+        /** Said and shown alike. */
+        fun trafficLost(e: Event.TrafficLost): String = "Traffic data lost" + names(e.sources, e.all && e.sources.size > 1)
+
+        fun trafficRestored(e: Event.TrafficRestored): String = "Traffic data restored" + names(e.sources, e.all)
+
+        private fun names(sources: Set<TrafficSource>, all: Boolean): String =
+            if (all) "" else ", " + sources.joinToString(" and ") { it.displayName }
 
         fun spokenZoneWarning(zone: Zone): String {
             val kind = when (zone.restriction) {

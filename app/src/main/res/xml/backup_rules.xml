@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- the account of the HTTPS traffic source: its key stays on the phone, a copy is of no use -->
+    <exclude domain="sharedpref" path="https_traffic.xml"/>
+</full-backup-content>

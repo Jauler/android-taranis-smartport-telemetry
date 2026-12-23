@@ -376,13 +376,43 @@
 
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="FlightRadar24 Nearby Aircraft">
+    <PreferenceCategory android:title="Nearby Aircraft">
 
         <SwitchPreference
-                android:title="Show nearby aircraft"
-                android:summary="Display real aircraft positions from FlightRadar24 on the map"
+                android:title="FlightRadar24"
+                android:summary="Aircraft from FlightRadar24 (red on the map)"
                 android:defaultValue="false"
                 android:key="fr24_enabled"/>
+
+        <SwitchPreference
+                android:title="HTTPS source"
+                android:defaultValue="false"
+                android:key="https_traffic_enabled"/>
+
+        <Preference
+                android:title="HTTPS source: username"
+                android:key="https_traffic_username"/>
+
+        <Preference
+                android:title="HTTPS source: password"
+                android:key="https_traffic_password"/>
+
+        <Preference
+                android:title="HTTPS source: URL"
+                android:key="https_traffic_url"/>
+
+        <Preference
+                android:title="HTTPS source: API key"
+                android:key="https_traffic_api_key"/>
+
+        <Preference
+                android:title="HTTPS source: user-agent"
+                android:key="https_traffic_user_agent"/>
+
+        <Preference
+                android:title="HTTPS source: test connection"
+                android:summary="Logs in with the password and asks for the aircraft around the phone"
+                android:key="https_traffic_test"/>
 
         <ListPreference
                 android:title="Search radius"
@@ -390,8 +420,7 @@
                 android:entries="@array/Fr24RadiusEntries"
                 android:entryValues="@array/Fr24RadiusValues"
                 android:defaultValue="50"
-                android:key="fr24_radius_km"
-                android:dependency="fr24_enabled"/>
+                android:key="fr24_radius_km"/>
 
         <ListPreference
                 android:title="Display altitude ceiling (meters)"
@@ -399,8 +428,7 @@
                 android:entries="@array/Fr24AltEntries"
                 android:entryValues="@array/Fr24AltValues"
                 android:defaultValue="3000"
-                android:key="fr24_display_alt_ceiling"
-                android:dependency="fr24_enabled"/>
+                android:key="fr24_display_alt_ceiling"/>
 
         <ListPreference
                 android:title="Warning altitude ceiling (meters)"
@@ -408,8 +436,7 @@
                 android:entries="@array/Fr24AltEntries"
                 android:entryValues="@array/Fr24AltValues"
                 android:defaultValue="1500"
-                android:key="fr24_warning_alt_ceiling"
-                android:dependency="fr24_enabled"/>
+                android:key="fr24_warning_alt_ceiling"/>
 
         <ListPreference
                 android:title="Warning distance (meters)"
@@ -417,8 +444,7 @@
                 android:entries="@array/Fr24WarningDistEntries"
                 android:entryValues="@array/Fr24WarningDistValues"
                 android:defaultValue="5000"
-                android:key="fr24_warning_distance"
-                android:dependency="fr24_enabled"/>
+                android:key="fr24_warning_distance"/>
 
         <ListPreference
                 android:title="Poll interval (seconds)"
@@ -426,8 +452,7 @@
                 android:entries="@array/Fr24PollEntries"
                 android:entryValues="@array/Fr24PollValues"
                 android:defaultValue="10"
-                android:key="fr24_poll_interval"
-                android:dependency="fr24_enabled"/>
+                android:key="fr24_poll_interval"/>
 
     </PreferenceCategory>
 

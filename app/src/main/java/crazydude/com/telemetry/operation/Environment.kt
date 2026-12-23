@@ -3,6 +3,7 @@ package crazydude.com.telemetry.operation
 import crazydude.com.telemetry.manager.FlightPlanManager
 import crazydude.com.telemetry.maps.Position
 import crazydude.com.telemetry.vectoring.VectoringConfig
+import java.util.EnumMap
 
 /**
  * The world the flights happen in: lives as long as the service, not stored in logs. Plain data:
@@ -11,7 +12,9 @@ import crazydude.com.telemetry.vectoring.VectoringConfig
 class Environment {
     /** Where the pilot (the phone) is; null: not known. */
     var pilot: Position? = null
-    /** Aircraft around the pilot, from the latest FlightRadar24 fetch. */
+    /** What each traffic source which is on brought last. */
+    val trafficFeeds: MutableMap<TrafficSource, TrafficFeed> = EnumMap(TrafficSource::class.java)
+    /** Aircraft around the pilot, each once, from the feeds which are not stale (TrafficProcessor). */
     var traffic: List<Aircraft> = emptyList()
     /** The flight plans, as loaded from the configuration. */
     var flightPlans: List<FlightPlanManager.FlightPlan> = emptyList()
@@ -25,6 +28,15 @@ class Environment {
     var vectoring = VectoringConfig()
 
     fun snapshot() = EnvironmentSnapshot(pilot, traffic, flightPlans, zones, zonesFetchedAtMs, atz, vectoring)
+}
+
+/** A traffic source which is on. */
+class TrafficFeed(val startedAtMs: Long) {
+    var aircraft: List<Aircraft> = emptyList()
+    /** The last successful fetch; null: none since the source was started. */
+    var updatedAtMs: Long? = null
+    /** Nothing came for too long: its aircraft are not shown any more. */
+    var stale = false
 }
 
 class EnvironmentSnapshot(

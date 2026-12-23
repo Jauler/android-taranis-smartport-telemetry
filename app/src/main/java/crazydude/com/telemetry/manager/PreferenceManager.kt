@@ -281,6 +281,12 @@ class PreferenceManager(context: Context) {
         return sharedPreferences.getBoolean("fr24_enabled", false)
     }
 
+    fun isHttpsTrafficEnabled(): Boolean {
+        return sharedPreferences.getBoolean("https_traffic_enabled", false)
+    }
+
+    // the settings below apply to both traffic sources; their keys are older than the second one
+
     fun getFr24RadiusKm(): Int {
         return sharedPreferences.getString("fr24_radius_km", "50")?.toIntOrNull() ?: 50
     }

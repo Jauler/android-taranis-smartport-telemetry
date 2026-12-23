@@ -4,6 +4,7 @@ import android.util.Log
 import crazydude.com.telemetry.proto.fr24.*
 import com.google.protobuf.FieldMask
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
@@ -14,8 +15,28 @@ class Fr24Client {
         private const val TAG = "FR24"
         private const val ENDPOINT =
             "https://data-feed.flightradar24.com/fr24.feed.api.v1.Feed/LiveFeed"
+
+        /** The flights of a gRPC-web answer; throws [IOException] when it holds no message (an error). */
+        fun decodeResponse(data: ByteArray): List<Flight> {
+            // gRPC-web frame: 1 byte flags + 4 byte length + payload
+            // There may be multiple frames; we parse the first DATA frame (flag byte 0x00)
+            var offset = 0
+            while (offset + 5 <= data.size) {
+                val flag = data[offset].toInt() and 0xFF
+                val length = ByteBuffer.wrap(data, offset + 1, 4).int
+                offset += 5
+                if (length < 0 || length > data.size - offset) break
+                if (flag == 0x00) {
+                    // an empty message: no flights
+                    return LiveFeedResponse.parseFrom(data.copyOfRange(offset, offset + length)).flightsListList
+                }
+                offset += length
+            }
+            throw IOException("No message in the response of ${data.size} bytes")
+        }
     }
 
+    /** Throws [IOException] on any failure: no flights is not the same as no answer. */
     fun fetchLiveFeed(bounds: LocationBoundaries, altitudeCeilingMeters: Int): List<Flight> {
         val ceilingFt = (altitudeCeilingMeters / 0.3048).toInt()
 
@@ -69,8 +90,7 @@ class Fr24Client {
 
             val responseCode = connection.responseCode
             if (responseCode != 200) {
-                Log.e(TAG, "HTTP error $responseCode: ${connection.responseMessage}")
-                return emptyList()
+                throw IOException("HTTP error $responseCode: ${connection.responseMessage}")
             }
 
             val responseBytes = connection.inputStream.use { input ->
@@ -86,39 +106,8 @@ class Fr24Client {
             val flights = decodeResponse(responseBytes)
             Log.d(TAG, "Decoded ${flights.size} flights from response")
             return flights
-        } catch (e: Exception) {
-            Log.e(TAG, "FR24 fetch failed", e)
-            return emptyList()
         } finally {
             connection.disconnect()
         }
-    }
-
-    private fun decodeResponse(data: ByteArray): List<Flight> {
-        if (data.size < 5) {
-            Log.e(TAG, "Response too short: ${data.size} bytes")
-            return emptyList()
-        }
-
-        // gRPC-web frame: 1 byte flags + 4 byte length + payload
-        // There may be multiple frames; we parse the first DATA frame (flag byte 0x00)
-        var offset = 0
-        while (offset + 5 <= data.size) {
-            val flag = data[offset].toInt() and 0xFF
-            val length = ByteBuffer.wrap(data, offset + 1, 4).int
-            offset += 5
-
-            if (flag == 0x00 && length > 0 && offset + length <= data.size) {
-                // DATA frame
-                val response = LiveFeedResponse.parseFrom(
-                    data.copyOfRange(offset, offset + length)
-                )
-                return response.flightsListList
-            }
-
-            offset += length
-        }
-
-        return emptyList()
     }
 }

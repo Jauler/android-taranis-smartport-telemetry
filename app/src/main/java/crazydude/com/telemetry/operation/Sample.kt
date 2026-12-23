@@ -27,8 +27,11 @@ sealed class Sample {
     /** The protocol found in the link's bytes. */
     data class Protocol(val name: String) : Sample()
 
-    /** Aircraft around the pilot (FlightRadar24). */
-    data class Traffic(val aircraft: List<Aircraft>) : Sample()
+    /** The aircraft around the pilot from one source: a successful fetch, even when there are none. */
+    data class Traffic(val source: TrafficSource, val aircraft: List<Aircraft>) : Sample()
+
+    /** A traffic source was started or stopped (switched off, not set up). */
+    data class TrafficFeed(val source: TrafficSource, val running: Boolean) : Sample()
 
     /** The drone zones (utm.ans.lt) and when they were downloaded; none: switched off or never got. */
     data class Zones(val zones: List<Zone>, val fetchedAtMs: Long?) : Sample()
@@ -110,21 +113,35 @@ data class TelemetryFrame(
     val bytes: Int = 0
 )
 
-/** An aircraft around the pilot, as FlightRadar24 reports it. */
+/** Where the aircraft around the pilot come from. */
+enum class TrafficSource(val displayName: String) {
+    FR24("FlightRadar24"),
+    HTTPS("HTTPS source")
+}
+
+/** An aircraft around the pilot, as one source reports it, or merged from both ([TrafficMerger]). */
 data class Aircraft(
-    val flightId: Int,
+    /** The same from update to update; it names the source too, so two sources never share one. */
+    val id: String,
     val lat: Float,
     val lon: Float,
-    val altMeters: Int,
-    val speedKmh: Int,
-    val track: Int,
+    /** null: not known. */
+    val altMeters: Int?,
+    val speedKmh: Int?,
+    val track: Int?,
     val callsign: String,
     val flightNumber: String,
     val registration: String,
     val aircraftType: String,
     val route: String,
     val onGround: Boolean,
-    val vspeedMs: Float
+    val vspeedMs: Float,
+    /** The sources which report it now. */
+    val sources: Set<TrafficSource>,
+    /** When it was at this position, Unix seconds; null: not known. */
+    val fixTimeS: Long? = null,
+    /** How far off the position may be; null: not known. */
+    val accuracyM: Float? = null
 ) {
     val displayName: String
         get() = callsign.ifEmpty { flightNumber.ifEmpty { registration.ifEmpty { "Unknown" } } }

@@ -24,15 +24,20 @@ import androidx.core.content.ContextCompat
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import crazydude.com.telemetry.BuildConfig
 import crazydude.com.telemetry.R
+import crazydude.com.telemetry.api.Fr24Client
+import crazydude.com.telemetry.api.HttpsTrafficAccount
 import crazydude.com.telemetry.ingestion.Fr24Source
+import crazydude.com.telemetry.ingestion.HttpsTrafficSource
 import crazydude.com.telemetry.ingestion.PilotLocationSource
 import crazydude.com.telemetry.ingestion.ReplaySession
 import crazydude.com.telemetry.ingestion.SampleAssembler
+import crazydude.com.telemetry.ingestion.TrafficPoller
 import crazydude.com.telemetry.ingestion.ZoneSource
 import crazydude.com.telemetry.ingestion.ZoneStore
 import crazydude.com.telemetry.logger.RcFrameThrottle
 import crazydude.com.telemetry.manager.AtzList
 import crazydude.com.telemetry.manager.FlightPlanManager
+import crazydude.com.telemetry.manager.HttpsTrafficStore
 import crazydude.com.telemetry.manager.PreferenceManager
 import crazydude.com.telemetry.manager.TerrainMonitor
 import crazydude.com.telemetry.operation.Command
@@ -40,13 +45,16 @@ import crazydude.com.telemetry.operation.Flight
 import crazydude.com.telemetry.operation.FlightOperation
 import crazydude.com.telemetry.operation.LinkStatus
 import crazydude.com.telemetry.operation.Sample
+import crazydude.com.telemetry.operation.TrafficSource
 import crazydude.com.telemetry.operation.monitors.AircraftMonitor
 import crazydude.com.telemetry.operation.monitors.LinkMonitor
+import crazydude.com.telemetry.operation.monitors.TrafficFreshnessMonitor
 import crazydude.com.telemetry.operation.monitors.VectoringMonitor
 import crazydude.com.telemetry.operation.monitors.ZoneMonitor
 import crazydude.com.telemetry.operation.processors.FreshnessProcessor
 import crazydude.com.telemetry.operation.processors.TerrainProcessor
 import crazydude.com.telemetry.operation.processors.TrackProcessor
+import crazydude.com.telemetry.operation.processors.TrafficProcessor
 import crazydude.com.telemetry.output.Alerts
 import crazydude.com.telemetry.output.CsvRecorder
 import crazydude.com.telemetry.protocol.decoder.DataDecoder
@@ -68,7 +76,7 @@ import java.util.concurrent.Executors
 
 /**
  * Hosts everything but the screens, from app start until stopped from its notification:
- * Ingestion (the link, replay, FlightRadar24, the phone's position), the [FlightOperation], and
+ * Ingestion (the link, replay, the traffic sources, the phone's position), the [FlightOperation], and
  * the outputs that work without a screen (alerts, CSV recording). Runs in the foreground, so it
  * goes on with the app closed: traffic warnings keep coming.
  */
@@ -82,7 +90,11 @@ class DataService : Service() {
     lateinit var operation: FlightOperation
         private set
     private lateinit var alerts: Alerts
-    private lateinit var fr24: Fr24Source
+    private lateinit var fr24: TrafficPoller
+    private lateinit var httpsTraffic: TrafficPoller
+    private lateinit var httpsTrafficStore: HttpsTrafficStore
+    /** The account [httpsTraffic] was started with. */
+    private var httpsTrafficAccount: HttpsTrafficAccount? = null
     private lateinit var pilot: PilotLocationSource
     private lateinit var zones: ZoneSource
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -189,9 +201,19 @@ class DataService : Service() {
 
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "fr24_enabled") applyFr24Setting()
+        if (key == "https_traffic_enabled") applyHttpsTrafficSetting()
         if (key == "utm_zones_enabled") applyZonesSetting()
         if (key == "utm_zones_enabled" || key == "utm_atz_enabled" || key == "utm_atz_distance_km") applyAtzSetting()
         if (key != null && key.startsWith("vectoring_")) applyVectoringSetting()
+    }
+
+    private val httpsTrafficListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        // new tokens after a refused login: the connection test in the settings got through
+        if (key == HttpsTrafficStore.KEY_ACCOUNT) applyHttpsTrafficSetting()
+        if (key == HttpsTrafficStore.KEY_TOKENS && httpsTraffic.rejected && httpsTrafficStore.hasTokens()) {
+            stopHttpsTraffic()
+            applyHttpsTrafficSetting()
+        }
     }
 
     override fun onCreate() {
@@ -199,10 +221,18 @@ class DataService : Service() {
         preferenceManager = PreferenceManager(this)
         terrainMonitor = TerrainMonitor(applicationContext, preferenceManager)
         operation = FlightOperation(
-            listOf(TrackProcessor(), FreshnessProcessor(), TerrainProcessor(terrainMonitor, uiExecutor)),
+            listOf(
+                TrackProcessor(), FreshnessProcessor(), TerrainProcessor(terrainMonitor, uiExecutor),
+                TrafficProcessor { TrafficProcessor.staleAfterMs(preferenceManager.getFr24PollIntervalSec()) }
+            ),
             listOf(
                 LinkMonitor({ lostFlightLimitMs }) { canReconnect() },
-                AircraftMonitor({ preferenceManager.getFr24WarningDistanceM() }, { preferenceManager.getFr24WarningAltCeilingM() }),
+                AircraftMonitor(
+                    { preferenceManager.getFr24WarningDistanceM() },
+                    { preferenceManager.getFr24WarningAltCeilingM() },
+                    { trafficIntervalMs() }
+                ),
+                TrafficFreshnessMonitor(),
                 ZoneMonitor(),
                 VectoringMonitor()
             )
@@ -213,8 +243,12 @@ class DataService : Service() {
 
         pilot = PilotLocationSource(this) { operation.submit(it) }
         pilot.start()
-        fr24 = Fr24Source(preferenceManager, { operation.read { _, environment -> environment.pilot } }, { operation.submit(it) })
+        fr24 = trafficPoller(TrafficSource.FR24)
+        httpsTraffic = trafficPoller(TrafficSource.HTTPS)
+        httpsTrafficStore = HttpsTrafficStore(this)
         applyFr24Setting()
+        applyHttpsTrafficSetting()
+        httpsTrafficStore.registerListener(httpsTrafficListener)
         zones = ZoneSource(ZoneStore(File(filesDir, "utm")), { operation.submit(it) })
         applyZonesSetting()
         applyAtzSetting()
@@ -267,6 +301,7 @@ class DataService : Service() {
         disconnect()
         closeReplay()
         fr24.stop()
+        stopHttpsTraffic()
         pilot.stop()
         stopForeground(true)
         stopSelf()
@@ -274,8 +309,44 @@ class DataService : Service() {
     }
 
     private fun applyFr24Setting() {
-        if (preferenceManager.isFr24Enabled()) fr24.start() else if (fr24.running) fr24.stop()
+        if (!preferenceManager.isFr24Enabled()) return fr24.stop()
+        if (fr24.running) return
+        val client = Fr24Client()
+        fr24.start { pilot ->
+            Fr24Source.fetch(client, pilot, trafficRadiusM(), preferenceManager.getFr24DisplayAltCeilingM())
+        }
     }
+
+    /** Runs only with a complete account; a changed account starts it over. A refused one is not tried again. */
+    private fun applyHttpsTrafficSetting() {
+        if (!preferenceManager.isHttpsTrafficEnabled()) return stopHttpsTraffic()
+        val account = httpsTrafficStore.loadAccount()
+        if (account.problem() != null) return stopHttpsTraffic()
+        if (httpsTraffic.running && account == httpsTrafficAccount) return
+        httpsTrafficAccount = account
+        val client = HttpsTrafficSource.client(account, httpsTrafficStore)
+        httpsTraffic.start { pilot ->
+            HttpsTrafficSource.toAircraft(client.fetch(pilot, trafficRadiusM()), preferenceManager.getFr24DisplayAltCeilingM())
+        }
+    }
+
+    private fun stopHttpsTraffic() {
+        httpsTraffic.stop()
+        httpsTrafficAccount = null
+    }
+
+    /** Why the HTTPS source brings nothing, in words; null: it does, or it is off. */
+    val httpsTrafficError: String?
+        get() = httpsTraffic.error
+
+    private fun trafficPoller(source: TrafficSource) = TrafficPoller(
+        source, { trafficIntervalMs() }, { operation.read { _, environment -> environment.pilot } },
+        { operation.submit(it) }, { Log.d("Traffic", "${source.displayName}: $it") }
+    )
+
+    private fun trafficIntervalMs() = preferenceManager.getFr24PollIntervalSec() * 1000L
+
+    private fun trafficRadiusM() = preferenceManager.getFr24RadiusKm() * 1000.0
 
     private fun applyZonesSetting() {
         if (preferenceManager.isUtmZonesEnabled()) zones.start() else zones.stop()
@@ -315,6 +386,7 @@ class DataService : Service() {
     /** Settings may have changed (the settings screen was closed). */
     fun reloadSettings() {
         applyFr24Setting()
+        applyHttpsTrafficSetting()
         applyZonesSetting()
         applyAtzSetting()
         reloadFlightPlans()
@@ -560,6 +632,7 @@ class DataService : Service() {
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd reconnect
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd disconnect
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd lostlimit --ei seconds 60
+     *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd trafficauth --es url "http://127.0.0.1:8080"
      *     adb shell am broadcast -a jauler.telemetry.debug.LINK --es cmd say --es text "Heading zero four five"
      *
      * connect starts the log from its beginning, or from --ei from <percent>; drop loses the link
@@ -587,6 +660,12 @@ class DataService : Service() {
             "disconnect" -> disconnect()
             // how long a lost flight is kept, to try out its end without waiting an hour
             "lostlimit" -> lostFlightLimitMs = intent.getIntExtra("seconds", 3600) * 1000L
+            // a mock login server on the phone (or behind adb reverse) for the HTTPS traffic source
+            "trafficauth" -> {
+                HttpsTrafficSource.debugAuthUrl = intent.getStringExtra("url")
+                stopHttpsTraffic()
+                applyHttpsTrafficSetting()
+            }
             // speaks the text as the alerts do, to try out how a wording sounds
             "say" -> intent.getStringExtra("text")?.let { text -> alertsExecutor.execute { alerts.say(text) } }
         }
@@ -622,7 +701,9 @@ class DataService : Service() {
         closeConnection()
         csv?.close()
         replay?.close()
-        fr24.stop()
+        httpsTrafficStore.unregisterListener(httpsTrafficListener)
+        fr24.release()
+        httpsTraffic.release()
         pilot.stop()
         zones.release()
         networkCallback?.let {

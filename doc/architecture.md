@@ -9,7 +9,7 @@ notification. So traffic warnings, reconnection and logging go on with the app c
 ```mermaid
 flowchart TB
   subgraph Service["DataService: foreground, from app start"]
-    I["Ingestion<br/>link (USB, Bluetooth, BLE), replay,<br/>FlightRadar24, drone zones, phone GPS, heartbeat"]
+    I["Ingestion<br/>link (USB, Bluetooth, BLE), replay,<br/>nearby aircraft, drone zones, phone GPS, heartbeat"]
     subgraph O["FlightOperation"]
       F["Flight (data)<br/>connect to manual disconnect,<br/>replay start to close"]
       E["Environment (data)<br/>pilot position, traffic,<br/>flight plans, drone zones"]
@@ -33,10 +33,10 @@ flowchart TB
 
 | Module | Package | Main classes |
 | --- | --- | --- |
-| Ingestion | `ingestion`, `protocol`, `protocol.pollers` | `SampleAssembler`, pollers (`UsbDataPoller`, `BluetoothDataPoller`, `BluetoothLeDataPoller`, debug `FileDataPoller`), `ProtocolDetector`, `CrsfProtocol` and decoders, `ReplaySession` (with `LogPlayer`), `Fr24Source`, `ZoneSource` (with `ZoneParser`, `ZoneStore`), `PilotLocationSource` |
+| Ingestion | `ingestion`, `protocol`, `protocol.pollers` | `SampleAssembler`, pollers (`UsbDataPoller`, `BluetoothDataPoller`, `BluetoothLeDataPoller`, debug `FileDataPoller`), `ProtocolDetector`, `CrsfProtocol` and decoders, `ReplaySession` (with `LogPlayer`), `TrafficPoller` (with `Fr24Source`, `HttpsTrafficSource`), `ZoneSource` (with `ZoneParser`, `ZoneStore`), `PilotLocationSource` |
 | FlightOperation | `operation` | `FlightOperation`, `Flight`, `Environment`, `Sample`, `Event`, `Command`; `operation.processors`, `operation.monitors` |
 | Outputs | `output`, `ui` | `Alerts`, `CsvRecorder`; `MapsActivity`, `PrefsFragment` (the View) |
-| Configuration | `manager` | `PreferenceManager`, `FlightPlanManager`, terrain packs (`terrain`) |
+| Configuration | `manager` | `PreferenceManager`, `HttpsTrafficStore`, `FlightPlanManager`, terrain packs (`terrain`) |
 | Host | `service` | `DataService` |
 
 The raw `.tlm` log is a dump of the link's bytes, so the pollers write it as part of Ingestion,
@@ -51,7 +51,8 @@ Ingestion hands the FlightOperation **typed samples, never raw bytes** (`Sample`
 | `Telemetry(frame)` | the decoders, through `SampleAssembler`: every value of a batch of bytes in one `TelemetryFrame` |
 | `Track(positions, replace)`, `Restart` | a replay step, or a replay played again from its start |
 | `Link(status)`, `Protocol(name)` | the link: connected, failed, lost, or disconnected by the user |
-| `Traffic(aircraft)` | `Fr24Source`, every poll interval, from app start |
+| `Traffic(source, aircraft)` | `TrafficPoller`, one for each source of nearby aircraft: every successful fetch, from app start |
+| `TrafficFeed(source, running)` | `TrafficPoller`, when its source is switched on or off |
 | `Zones(zones, fetchedAt)` | `ZoneSource`: the stored copy at once, then a download from utm.ans.lt at start-up (retried with backoff) |
 | `Atz(zones)` | `DataService`: the aerodrome traffic zones (`AtzList`) as circles of the safety distance, when shown |
 | `PilotPosition(position)` | `PilotLocationSource` (the phone's GPS) |
@@ -91,12 +92,14 @@ flowchart LR
 | --- | --- |
 | `TrackProcessor` | position, track (positions with a GPS fix), travelled distance, a replay's home (its first fix) |
 | `FreshnessProcessor` | when each value last arrived, which ones are stale (10 s), the telemetry rate |
+| `TrafficProcessor` | which traffic sources are stale, and the one list of aircraft from the others (`TrafficMerger`) |
 | `TerrainProcessor` | feeds the terrain calculation (`TerrainMonitor`, own worker thread): aircraft position, altitude, armed state, antenna (pilot, or a replay's home) |
 
 | Monitor | Raises |
 | --- | --- |
 | `LinkMonitor` | connection events; after a lost link, `Command.Reconnect` 5 s later and after each failure, until 21 s |
-| `AircraftMonitor` | `Event.TrafficWarning` for the closest aircraft in range, on each traffic update, live flights only |
+| `AircraftMonitor` | `Event.TrafficWarning` for the closest aircraft in range, on each traffic update but for the same aircraft about once per poll interval, live flights only |
+| `TrafficFreshnessMonitor` | `Event.TrafficLost` when a source goes stale (in a live flight again every 2 minutes) and `Event.TrafficRestored` |
 | `ZoneMonitor` | `Event.ZoneWarning` for the strictest drone zone (or ATZ circle) the drone is in: on entering it (or a stricter one), then every 20 s while in one, live flights with a fresh GPS position only |
 
 Rules for adding one:
@@ -115,10 +118,17 @@ Rules for adding one:
   them in `render()`. It subscribes to events for toasts and its connected or idle state. It
   sends commands: connect, disconnect, start, seek or close a replay. A screen made again
   (rotation) takes up whatever the service is doing.
-- **Alerts** speaks traffic and zone warnings and plays the connection sounds, from the events,
+- **Alerts** speaks traffic and zone warnings, and lost traffic data, and plays the connection sounds, from the events,
   with or without a screen.
 - **Recording**: `CsvRecorder` writes a row every 200 ms from the Flight, in the app's
   long-standing CSV format.
+
+## Nearby aircraft
+
+FlightRadar24 and the [HTTPS traffic source](https_traffic_source.md) are polled independently.
+The `Environment` keeps what each brought last (`trafficFeeds`) and the merged list (`traffic`),
+in which an aircraft with the same callsign or registration in both is there once. A failed fetch
+brings no sample; a source without one for a minute is stale.
 
 ## Drone zones
 
@@ -144,7 +154,8 @@ tablet, as tiles 44 ms (32 ms without zones). A tap on the map lists the zones t
 
 `PreferenceManager` gives typed access to the settings. Modules read the current value when they
 use it, so most changes apply at once; the baud rate and RC log rate apply at the next
-connection. FlightRadar24 on/off is followed through a settings listener in the service. Flight
+connection. The sources of nearby aircraft are followed through settings listeners in the service. The
+account of the HTTPS traffic source is kept apart, encrypted (`HttpsTrafficStore`). Flight
 plans and the terrain pack are reloaded when the map screen comes back from the settings.
 
 ## Threads
@@ -154,7 +165,7 @@ plans and the terrain pack are reloaded when the map screen comes back from the 
 | main | the View, replay seeking, `TerrainMonitor` calls, the heartbeat |
 | link reader (one per link) | reading, the raw log, decoding, the samples of the link |
 | terrain worker | ground lookups and line-of-sight profiles |
-| FR24 | fetches at the poll interval |
+| traffic (one per source) | fetches at the poll interval |
 | zones | the stored zones, then their download and its retries |
 | areas (2) | the drone zones drawn as map tiles (`AreaTileProvider`) |
 | `csv` | CSV rows |

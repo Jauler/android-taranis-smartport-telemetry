@@ -24,6 +24,14 @@ class AlertsTest {
     }
 
     @Test
+    fun anUnknownAltitudeIsSaid() {
+        Locale.setDefault(Locale.US)
+        val w = Event.TrafficWarning(TestData.aircraft(7).copy(altMeters = null), 3240.0, 45.0)
+        assertEquals("Traffic, north-east, 3.2 kilometers, altitude unknown", Alerts.spokenWarning(w))
+        assertEquals("TRAFFIC: CS7 3.2km NE, alt unknown", Alerts.shortWarning(w))
+    }
+
+    @Test
     fun directionsWrapAround() {
         Locale.setDefault(Locale.US)
         assertEquals("Traffic, north, 3.2 kilometers, altitude 900 meters", Alerts.spokenWarning(warning(350.0)))

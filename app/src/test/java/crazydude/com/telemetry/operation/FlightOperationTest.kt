@@ -180,11 +180,12 @@ class FlightOperationTest {
         op.openFlight(Flight.Kind.LIVE)
         op.submit(Sample.Link(LinkStatus.CONNECTED))
         op.submit(Sample.Protocol("CRSF"))
-        op.submit(Sample.Traffic(listOf(TestData.aircraft(1))))
+        op.submit(Sample.TrafficFeed(TrafficSource.FR24, true))
+        op.submit(Sample.Traffic(TrafficSource.FR24, listOf(TestData.aircraft(1))))
         op.read { flight, environment ->
             assertEquals(LinkStatus.CONNECTED, flight!!.link)
             assertEquals("CRSF", flight.protocol)
-            assertEquals(1, environment.traffic.size)
+            assertEquals(1, environment.trafficFeeds[TrafficSource.FR24]!!.aircraft.size)
         }
     }
 

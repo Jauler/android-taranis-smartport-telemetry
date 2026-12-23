@@ -11,6 +11,7 @@ import crazydude.com.telemetry.operation.FlightOperation
 import crazydude.com.telemetry.operation.LinkStatus
 import crazydude.com.telemetry.operation.Sample
 import crazydude.com.telemetry.operation.TestData
+import crazydude.com.telemetry.operation.TrafficSource
 import crazydude.com.telemetry.operation.monitors.AircraftMonitor
 import crazydude.com.telemetry.operation.monitors.LinkMonitor
 import crazydude.com.telemetry.operation.monitors.VectoringMonitor
@@ -18,6 +19,7 @@ import crazydude.com.telemetry.operation.monitors.ZoneMonitor
 import crazydude.com.telemetry.ingestion.ZoneParser
 import crazydude.com.telemetry.operation.processors.FreshnessProcessor
 import crazydude.com.telemetry.operation.processors.TrackProcessor
+import crazydude.com.telemetry.operation.processors.TrafficProcessor
 import crazydude.com.telemetry.output.CsvRecorder
 import crazydude.com.telemetry.protocol.CrsfProtocol
 import crazydude.com.telemetry.protocol.decoder.DataDecoder
@@ -42,8 +44,8 @@ class FlightOperationIntegrationTest {
     private val events = ArrayList<Event>()
     private val commands = ArrayList<Command>()
     private val operation = FlightOperation(
-        listOf(TrackProcessor(), FreshnessProcessor()),
-        listOf(LinkMonitor { true }, AircraftMonitor({ 5000 }, { 1500 }), ZoneMonitor(), VectoringMonitor())
+        listOf(TrackProcessor(), FreshnessProcessor(), TrafficProcessor { 60_000 }),
+        listOf(LinkMonitor { true }, AircraftMonitor({ 5000 }, { 1500 }, { 10_000 }), ZoneMonitor(), VectoringMonitor())
     ) { now }.also {
         it.subscribeEvents(Executor { r -> r.run() }) { e -> events.add(e) }
         it.subscribeCommands(Executor { r -> r.run() }) { c -> commands.add(c) }
@@ -160,9 +162,10 @@ class FlightOperationIntegrationTest {
     fun trafficNearTheDecodedDroneIsWarnedOf() {
         operation.openFlight(Flight.Kind.LIVE)
         receive(CrsfFrames.gps(54.9226, 24.4711, 100, 10), pad)
-        operation.submit(Sample.Traffic(listOf(TestData.aircraft(42, 54.9426, 24.4711, altMeters = 800))))
+        operation.submit(Sample.TrafficFeed(TrafficSource.FR24, true))
+        operation.submit(Sample.Traffic(TrafficSource.FR24, listOf(TestData.aircraft(42, 54.9426, 24.4711, altMeters = 800))))
         val warning = events.filterIsInstance<Event.TrafficWarning>().single()
-        assertEquals(42, warning.aircraft.flightId)
+        assertEquals("fr24:42", warning.aircraft.id)
         assertEquals(2224.0, warning.distanceMeters, 5.0)
     }
 

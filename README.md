@@ -11,6 +11,8 @@ decoders have been removed.
 
 ![General view](doc/images/screenshot_general.jpg)
 
+The app needs Android 9 or later.
+
 ## Hardware setup
 
 The phone gets the telemetry over a USB-OTG cable, in one of two ways.
@@ -72,11 +74,19 @@ for wiring them.
 
   ![Flight plans on the map](doc/images/screenshot_flightplan.jpg)
 
-- **Nearby aircraft (FlightRadar24):** the app fetches real aircraft around the phone from
-  FlightRadar24 (an internet connection is needed) and draws them on the map. When an aircraft comes close
-  to the drone (within 5 km and below 1500 m by default), a voice warning gives its direction,
-  distance and altitude: "Traffic, north-east, 3.2 kilometers, altitude 900 meters". The search radius, ceilings, warning distance and refresh rate are
-  set in **Settings > FlightRadar24 Nearby Aircraft**; it is off by default.
+- **Nearby aircraft:** the app fetches real aircraft around the phone (an internet connection is
+  needed) and draws them on the map. When an aircraft comes close to the drone (within 5 km and
+  below 1500 m by default), a voice warning gives its direction, distance and altitude: "Traffic,
+  north-east, 3.2 kilometers, altitude 900 meters". When the data stops coming, "Traffic data
+  lost" is said. There are two sources, both off by default, and an aircraft which both report is
+  shown once:
+  - **FlightRadar24** (red on the map).
+  - **An HTTPS source** (orange; magenta when both report the aircraft): any provider which speaks
+    its protocol, with your own account there. See
+    [doc/https_traffic_source.md](doc/https_traffic_source.md).
+
+  The search radius, ceilings, warning distance and refresh rate are set in **Settings > Nearby
+  Aircraft**.
 
   ![Aircraft from FlightRadar24 on the map](doc/images/screenshot_fr24.jpg)
 

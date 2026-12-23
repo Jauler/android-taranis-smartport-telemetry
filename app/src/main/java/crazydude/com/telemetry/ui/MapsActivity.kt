@@ -3,6 +3,7 @@ package crazydude.com.telemetry.ui
 import crazydude.com.telemetry.ingestion.ReplaySession
 import crazydude.com.telemetry.logger.LogFiles
 import crazydude.com.telemetry.operation.Aircraft
+import crazydude.com.telemetry.operation.TrafficSource
 import crazydude.com.telemetry.operation.EnvironmentSnapshot
 import crazydude.com.telemetry.operation.Event
 import crazydude.com.telemetry.operation.Flight
@@ -157,7 +158,9 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
 
     private var marker: MapMarker? = null
     private var polyLine: MapLine? = null
-    private val airplaneMarkers = mutableMapOf<Int, MapMarker>()
+    private val airplaneMarkers = mutableMapOf<String, MapMarker>()
+    // the sources each of them is colored for
+    private val airplaneSources = mutableMapOf<String, Set<TrafficSource>>()
     // the traffic drawn last, to redraw only when a new list comes
     private var trafficShown: List<Aircraft>? = null
     // the zones drawn last (the list, and which of them were active), to redraw only on a change
@@ -625,6 +628,7 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         marker = null;
         airplaneMarkers.values.forEach { it.remove() }
         airplaneMarkers.clear()
+        airplaneSources.clear()
         trafficShown = null
         zonesShown = null
         atzShown = null
@@ -1929,6 +1933,8 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
             }
             is Event.ProtocolDetected -> Toast.makeText(this, "Protocol: ${event.name}", Toast.LENGTH_SHORT).show()
             is Event.TrafficWarning -> Toast.makeText(this, Alerts.shortWarning(event), Toast.LENGTH_LONG).show()
+            is Event.TrafficLost -> Toast.makeText(this, Alerts.trafficLost(event), Toast.LENGTH_LONG).show()
+            is Event.TrafficRestored -> Toast.makeText(this, Alerts.trafficRestored(event), Toast.LENGTH_SHORT).show()
             is Event.ZoneWarning -> Toast.makeText(this, Alerts.shortZoneWarning(event.zone), Toast.LENGTH_LONG).show()
             is Event.Vector -> Toast.makeText(this, Alerts.shortVector(event.cue), Toast.LENGTH_LONG).show()
         }
@@ -2840,19 +2846,25 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
         else -> 0x55FCE300
     }
 
-    // --- FlightRadar24 nearby aircraft ---
+    // --- Nearby aircraft ---
 
+    /** The color tells where an aircraft comes from: red FlightRadar24, orange the HTTPS source, magenta both. */
+    private fun airplaneIcon(sources: Set<TrafficSource>): Int = when {
+        sources.size > 1 -> R.drawable.ic_airplane_both
+        TrafficSource.HTTPS in sources -> R.drawable.ic_airplane_https
+        else -> R.drawable.ic_airplane_fr24
+    }
 
-
-    /** The aircraft around the pilot, redrawn when FlightRadar24 brings a new list. */
+    /** The aircraft around the pilot, redrawn when a source brings a new list. */
     private fun renderTraffic(airplanes: List<Aircraft>) {
         if (airplanes === trafficShown) return
         trafficShown = airplanes
-        val currentIds = airplanes.map { it.flightId }.toSet()
+        val current = airplanes.associate { it.id to it.sources }
 
-        // Remove stale markers
-        val staleIds = airplaneMarkers.keys.filter { it !in currentIds }
+        // Remove stale markers, and those whose color changes: they are made anew
+        val staleIds = airplaneMarkers.keys.filter { current[it] != airplaneSources[it] }
         staleIds.forEach { id ->
+            airplaneSources.remove(id)
             airplaneMarkers.remove(id)?.remove()
         }
 
@@ -2865,27 +2877,29 @@ class MapsActivity : androidx.appcompat.app.AppCompatActivity() {
                     if (isNotEmpty()) append(" | ")
                     append(airplane.registration)
                 }
-                append("\nAlt: ${airplane.altMeters}m | Spd: ${airplane.speedKmh}km/h")
+                append("\nAlt: ${airplane.altMeters?.let { "${it}m" } ?: "unknown"} | Spd: ${airplane.speedKmh?.let { "${it}km/h" } ?: "unknown"}")
                 val route = airplane.route
                 if (route.isNotEmpty()) append("\n$route")
+                append("\nSource: ${airplane.sources.joinToString(", ") { it.displayName }}")
             }
 
-            val existing = airplaneMarkers[airplane.flightId]
+            val existing = airplaneMarkers[airplane.id]
             if (existing != null) {
                 existing.position = Position(airplane.lat.toDouble(), airplane.lon.toDouble())
-                existing.rotation = airplane.track.toFloat()
+                existing.rotation = airplane.track?.toFloat() ?: 0f
                 existing.title = title
                 existing.snippet = snippet
             } else {
                 val m = map?.addMarker(
-                    R.drawable.ic_airplane_fr24,
+                    airplaneIcon(airplane.sources),
                     Position(airplane.lat.toDouble(), airplane.lon.toDouble())
                 )
                 if (m != null) {
-                    m.rotation = airplane.track.toFloat()
+                    m.rotation = airplane.track?.toFloat() ?: 0f
                     m.title = title
                     m.snippet = snippet
-                    airplaneMarkers[airplane.flightId] = m
+                    airplaneMarkers[airplane.id] = m
+                    airplaneSources[airplane.id] = airplane.sources
                 }
             }
         }

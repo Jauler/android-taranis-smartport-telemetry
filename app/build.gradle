@@ -27,7 +27,7 @@ android {
     compileSdkVersion 28
     defaultConfig {
         applicationId "jauler.com.telemetry"
-        minSdkVersion 21
+        minSdkVersion 28
         targetSdkVersion 28
         versionCode 43
         versionName "jauler-2.6.2"

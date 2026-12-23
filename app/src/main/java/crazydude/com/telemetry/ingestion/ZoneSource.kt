@@ -137,7 +137,7 @@ class ZoneSource(
         if (isRunning) sink(sample)
     }
 
-    private class ExecutorScheduler : Scheduler {
+    class ExecutorScheduler : Scheduler {
         private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
         override fun schedule(delayMs: Long, task: () -> Unit): Cancellable {

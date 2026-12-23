@@ -15,6 +15,13 @@ sealed class Event {
     object Disconnected : Event()
     /** An aircraft is close to the drone. */
     data class TrafficWarning(val aircraft: Aircraft, val distanceMeters: Double, val bearingDeg: Double) : Event()
+    /**
+     * Traffic data stopped coming from [sources]; [all]: no source brings any now. [inFlight]: a
+     * live flight is on (then it is said, not only shown).
+     */
+    data class TrafficLost(val sources: Set<TrafficSource>, val all: Boolean, val inFlight: Boolean) : Event()
+    /** Traffic data comes again from [sources]; [all]: from every source which is on. */
+    data class TrafficRestored(val sources: Set<TrafficSource>, val all: Boolean, val inFlight: Boolean) : Event()
     /** The drone is in a zone where flying is prohibited or needs an authorisation (the strictest one). */
     data class ZoneWarning(val zone: Zone) : Event()
     /** Vectoring tells the pilot something. */
